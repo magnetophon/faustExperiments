@@ -6,10 +6,22 @@ declare copyright "2026 - 2026, Bart Brouns";
 
 import("stdfaust.lib");
 
+// TODO:
+// 1. get
+
+// TODO:
+// if isLoudenough && hasNewPitch
+// then use current FB pitch for filter, keep tracking till !isLoudenough
+//
+//if isLoudenough && !hasNewPitch use freq from Analysis
+//
+// use a svf.bp for the pitchtracker, caus it's made for modulating the freq
+//
+
 // NOTE: with undersampling = 1 this needs faust-rs: it uses downsampling(), which is
 // not in the C++ compiler. With undersampling = 0 the C++ compiler works too.
 
-// A monophoonic multi band pitch travker.
+// A monophonic multi band pitch tracker.
 //
 //Working principle:
 
@@ -104,14 +116,14 @@ x<:par(o, nrAnalysisOctaves, oneOctavePT(o)):chooseLoudestPitchclass//
         // fi.bandpass(2 seems to give the best ring/ejection compromise 
         // sqrt(t) puts the band edges symmetrically around CF on a log-frequency axis,
         // so the filter is exactly bw semitones wide with CF in the geometric middle.
-        oneBandPT(i, x) = fi.bandpass(2, CF(i)/sqrt(r), CF(i)*sqrt(r), x)<:(analysisFreq(i), level(i));
+        oneBandPT(i, x) = fi.bandpass(2, CF(i)/sqrt(r), CF(i)*sqrt(r), x)<:(analysisFreq, level(i));
         r = 2^(bw/12);
         bw = hslider("bandwidth [unit:semitones]", 1, 0.25, 6, 0.01);
         // frequency from the time between successive rising zero crossings, with the
         // crossing times linearly interpolated to sub-sample precision. Held until the next
         // crossing. (The old an.zcr(1/CF(i), x)*ma.SR*.5 lowpassed the crossing pulses with
         // a time constant of only one period, which left about +-25% ripple on the pitch.)
-        analysisFreq(i, x) = (held(x)>0)*ma.SR/max(1, held(x));
+        analysisFreq(x) = (held(x)>0)*ma.SR/max(1, held(x));
         rise(x) = (x>0)&(x'<=0);
         a(x) = max(0, min(1, (0-x')/max(1e-30, x-x')));
         c(x) = loop~_
@@ -144,6 +156,7 @@ x<:par(o, nrAnalysisOctaves, oneOctavePT(o)):chooseLoudestPitchclass//
         // output i = input (i+7)%12 ; route indices are 1-based
         rot7 = route(12, 12, par(i, 12, ((i+7)%12+1, i+1)));
 
+        // TODO: do we need this?
         withFifth = si.bus(12)<:(si.bus(12), (rot7:par(i, 12, *(fifthWeight)))):>si.bus(12);
 
         // bands are numbered band = octave*12 + pitchclass
