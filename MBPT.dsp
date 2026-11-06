@@ -38,7 +38,7 @@ import("stdfaust.lib");
 // process output: the sum of the sines, mono.
 
 // can be at most nrCandidates (see MBPT):
-nrSynthesisBands = 8;
+nrSynthesisBands = 16;
 
 // compile time switch:
 // 1: analyse every octave at its own, lower, sample rate (see "undersampling" in MBPT).
@@ -52,14 +52,40 @@ MBPT:synthesis;
 //////////////////////////////////////////////////////////////////////////
 // synthesis
 //////////////////////////////////////////////////////////////////////////
-
+pre = checkbox("pre");
 // nrSynthesisBands * (freq, level) -> mono
 synthesis = par(i, nrSynthesisBands, sineVoice):>_:*(volume)
     with {
-        sineVoice(f, l) = os.osc(f)*l;
+        sineVoice(f, l) = os.osc(select2(pre, analysisFreq(f), f))*l;
         volume = hslider("synth volume [unit:dB]", -6, -60, 12, 0.1):ba.db2linear:si.smoo;
     };
 
+// frequency from the time between successive rising zero crossings, with the
+// crossing times linearly interpolated to sub-sample precision. Held until the next
+// crossing. (The old an.zcr(1/CF(i), x)*ma.SR*.5 lowpassed the crossing pulses with
+// a time constant of only one period, which left about +-25% ripple on the pitch.)
+analysisFreq(x) = (held(x)>0)*ma.SR/max(1, held(x));
+rise(x) = (x>0)&(x'<=0);
+// a(x) = max(0, min(1, (0-x')/max(1e-30, x-x')));
+// number of full-rate samples per held step: 1 for undecimated octaves, D for the others
+stepLen(x) = max(1, ba.latch(step(x), cnt(x)'+1))
+    with {
+        step(x) = x!=x';
+        cnt(x) = loop~_
+            with {
+                loop(prev) = (prev+1)*(1-step(x));
+            };
+    };
+
+// crossing fraction, in full-rate samples:
+a(x) = max(0, min(1, (0-x')/max(1e-30, x-x')))*stepLen(x);
+c(x) = loop~_
+    with {
+        loop(prev) = (prev+1)*(1-rise(x));
+    };
+aHeld(x) = ba.latch(rise(x), a(x));
+period(x) = (c(x)'+1)+a(x)-aHeld(x)';
+held(x) = ba.latch(rise(x), period(x)*(aHeld(x)'>=0)*(c(x)'>0));
 //////////////////////////////////////////////////////////////////////////
 // analysis
 //////////////////////////////////////////////////////////////////////////
@@ -113,12 +139,6 @@ x<:par(o, nrAnalysisOctaves, oneOctavePT(o)):chooseLoudestPitchclass//
         // Output: 12 * (freq, level), in pitchclass order.
         octavePT(1, o, x) = (decimation(o), antiAlias(o, x)):downsampling(_<:par(k, 12, oneBandPT(o*12+k)));
 
-        // fi.bandpass(2 seems to give the best ring/ejection compromise 
-        // sqrt(t) puts the band edges symmetrically around CF on a log-frequency axis,
-        // so the filter is exactly bw semitones wide with CF in the geometric middle.
-        oneBandPT(i, x) = fi.bandpass(2, CF(i)/sqrt(r), CF(i)*sqrt(r), x)<:(analysisFreq, level(i));
-        r = 2^(bw/12);
-        bw = hslider("bandwidth [unit:semitones]", 1, 0.25, 6, 0.01);
         // frequency from the time between successive rising zero crossings, with the
         // crossing times linearly interpolated to sub-sample precision. Held until the next
         // crossing. (The old an.zcr(1/CF(i), x)*ma.SR*.5 lowpassed the crossing pulses with
@@ -133,6 +153,13 @@ x<:par(o, nrAnalysisOctaves, oneOctavePT(o)):chooseLoudestPitchclass//
         aHeld(x) = ba.latch(rise(x), a(x));
         period(x) = (c(x)'+1)+a(x)-aHeld(x)';
         held(x) = ba.latch(rise(x), period(x)*(aHeld(x)'>=0)*(c(x)'>0));
+
+        // fi.bandpass(2 seems to give the best ring/ejection compromise 
+        // sqrt(t) puts the band edges symmetrically around CF on a log-frequency axis,
+        // so the filter is exactly bw semitones wide with CF in the geometric middle.
+        oneBandPT(i, x) = fi.bandpass(2, CF(i)/sqrt(r), CF(i)*sqrt(r), x)<:(_<:(select2(pre, _, analysisFreq):>_), level(i));
+        r = 2^(bw/12);
+        bw = hslider("bandwidth [unit:semitones]", 1, 0.25, 6, 0.01);
         // level(i, x) = an.amp_follower(2/CF(i), x);
         level(i, x) = an.amp_follower_ar(att/CF(i), rel/CF(i), x);
         att = hslider("[0]att", 4.2, 0, 42, 0.1);
@@ -173,9 +200,11 @@ x<:par(o, nrAnalysisOctaves, oneOctavePT(o)):chooseLoudestPitchclass//
         //////////////////////////////////////////////////////////////////////////
         // picking the loudest bands
         //////////////////////////////////////////////////////////////////////////
+        pickLoudestBands = (si.bus(2*nrAnalysisBands), (_<:(_, fifthOf))):gatherCandidates:ro.interleave(nrCandidates, 2);
+        // [freqs(16), levels(16)] -> 16 * (freq, level)
 
         // [freqs(96), levels(96), pitchclass] -> nrSynthesisBands * (freq, level), loudest first
-        pickLoudestBands = // add the pitchclass of the fifth:
+        pickLoudestBandsSorted = // add the pitchclass of the fifth:
         (si.bus(2*nrAnalysisBands), (_<:(_, fifthOf)))// -> [freqs(16), levels(16)] of the pitchclass' bands, then those of the fifth:
         :gatherCandidates// keep freqs and levels, and sort a copy of the levels to get the ranking (ascending index list):
         :(si.bus(2*nrCandidates)<:(si.bus(2*nrCandidates), (par(i, nrCandidates, !), si.bus(nrCandidates)))):(si.bus(2*nrCandidates), (ro.bitonicSortIdx(nrCandidates):loudestFirst))// use the ranking to select the freqs and levels:
