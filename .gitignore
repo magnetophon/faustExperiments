@@ -1,2 +1,5 @@
 faust.*
 *-svg
+.devenv/
+.direnv/
+.env
