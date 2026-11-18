@@ -1449,9 +1449,9 @@ demoGR = MainGroup(demo(testSignal))
 
 // Outputs (gain, holdGain): the DJ gain and the hold-processed raw GR it chases.
 // TODO: put smoothing after channel-link in N-chan version
-compression_gain_mono_db_auto(strength, thresh, knee, level) = loop~(_, _):(_, !, _)
+compression_gain_mono_db_auto(strength, thresh, knee, level) = loop~(_, _, _):(_, !, _)
     with {
-        loop(prevGain, prevRef) = gain, ref, dv
+        loop(prevGain, prevRef, prevDv) = gain, ref, dv
             with {
                 rawGain = level*strength;
                 holdGain = rawGain:releaseHold;
@@ -1468,14 +1468,14 @@ compression_gain_mono_db_auto(strength, thresh, knee, level) = loop~(_, _):(_, !
                                 coeff = ba.if(x>yState, ba.tau2pole(att), ba.tau2pole(rel));
                             };
                     };
-                gainRel = SmootherGroup(hslider("mult", 2, 1, 13, 0.01))*interpolate_logarithmic(dv, endRelease, startRelease);
+                gainRel = SmootherGroup(hslider("mult", 2, 1, 13, 0.01))*interpolate_logarithmic(prevDv, endRelease, startRelease);
                 gainAtt = maxAttDJ;
 
                 refAttackTime = 0;
                 singleprecisionMAX = 3.402823466e+38;
 
                 ref = (prevGain-transitionRange):min(0)*strength:si.onePoleSwitching(refRel, refAttackTime):refMeter;
-                refRel = it.interpolate_linear(dv,
+                refRel = it.interpolate_linear(prevDv,
                     transitionTime,
                     singleprecisionMAX/128);
                 fastGR = (prevGain-prevRef);
