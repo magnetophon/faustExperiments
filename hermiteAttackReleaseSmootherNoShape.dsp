@@ -1268,9 +1268,9 @@ testBlockscale = TestGroup(hslider("[2]blockscale", 1, 0.01, 10, 0.01));
 testFreq = TestGroup(hslider("[3]freq", 1, 0.001, 30, 0.001));
 testSelect = TestGroup(hslider("[6]signal select", 0, 0, 2, 1));
 testSignal = select3(testSelect, testSignal1, testSignal2, testSignal3);
-testSignal1 = abs(it.interpolate_linear(testNoiseLevel,
+testSignal1 = it.interpolate_linear(testNoiseLevel,
     (blockLFO~_),
-    noiseLFO))+0.1:min(1)
+    noiseLFO):min(1)
     with {
         blockLFO(prev) = no.lfnoise0(testBlockscale*(abs(prev*69)%9:pow(0.75)*5+1));
         noiseLFO = no.lfnoise(testNoiseRate*(abs(13*no.lfnoise(11))%5:pow(0.75)+0.1));
@@ -1420,9 +1420,9 @@ full_demo = testSignal@latency, rawGR, gain
     };
 demoGR = MainGroup(demo(testSignal))
     with {
-        demo(rawGR) = grPlay, smoothed, DJ, holdGR@(nAtt-1)
+        demo(audio) = grPlay, smoothed, DJ, holdGR@(nAtt-1)
             with {
-
+                rawGR = gain_computer(strength, thresh, knee, ba.linear2db(abs(audio))):ba.db2linear;
                 grPlay = rawGR@(nAtt-1+rel_hold_samples);
                 // grDJ = rawGR@(nAtt-1);
                 grDJ = rawGR;
@@ -1434,6 +1434,7 @@ demoGR = MainGroup(demo(testSignal))
                 // smoothed_dB = ((holdGR/div):ba.linear2db:ba.db2linear)*div;
                 div = SmootherGroup(hslider("div", 1, 0.1, 100, 0.1));
                 holdGR = releaseHold(rawGR);
+                // DJ = compression_gain_mono_db_auto(strength, thresh, knee, ba.linear2db(grDJ)):par(i, 2, _@(nAtt-1)):(ba.db2linear, _);
                 DJ = compression_gain_mono_db_auto(strength, thresh, knee, ba.linear2db(grDJ)):par(i, 2, _@(nAtt-1)):(ba.db2linear, _);
                 DJgain = DJ:(_, !);
                 // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
@@ -1442,19 +1443,18 @@ demoGR = MainGroup(demo(testSignal))
                 gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
                 Rel = max(1, int(gainRel*ma.SR));
                 strength = 1;
-                thresh = hslider("thresDJ", 0, -20, 20, 0.1);
-                knee = hslider("knee", 0, 0, 30, 0.1);
+                thresh = SmootherGroup(hslider("thresDJ", 0, -20, 20, 0.1));
+                knee = SmootherGroup(hslider("knee", 0, 0, 30, 0.1));
             };
     };
 
 // Outputs (gain, holdGain): the DJ gain and the hold-processed raw GR it chases.
 // TODO: put smoothing after channel-link in N-chan version
-compression_gain_mono_db_auto(strength, thresh, knee, level) = loop~(_, _, _):(_, !, _)
+compression_gain_mono_db_auto(strength, thresh, knee, rawGR) = loop~(_, _, _):(_, !, _)
     with {
         loop(prevGain, prevRef, prevDv) = gain, ref, dv
             with {
-                rawGain = level*strength;
-                holdGain = rawGain:releaseHold;
+                holdGain = rawGR:releaseHold;
 
                 gain = smootherARorder(4, 4, 4, gainRel, gainAtt, holdGain);
 
