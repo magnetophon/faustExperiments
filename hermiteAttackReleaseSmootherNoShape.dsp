@@ -1243,7 +1243,8 @@ lookaheadAttackReleaseSmootherCk(nAtt, nRel, maxAtt, checkEvery, rawGR) = hermit
         // the bank output is the follower's candidate list: (value,
         // deadline, npV, npD) for the attack window, then for every tap,
         // then the next-higher pair (nhV, nhD) from the release taps
-        cands = rawGR:slidingMinIdxBankAtt(nAtt, maxAtt);
+        // delay by maxAtt-nAtt so total latency is always maxAtt-1
+        cands = rawGR@(maxAtt-nAtt):slidingMinIdxBankAtt(nAtt, maxAtt);
     };
 
 //-------------------------------- demo ---------------------------------
@@ -1298,6 +1299,7 @@ testSignal3 = testSignal1:relFollow
 maxSR = 192000;
 maxAttMs = 0.05;
 maxAtt = int(maxAttMs*maxSR);
+alignLat = maxAtt-1;
 maxRelHoldMs = maxAttMs+maxRelMs;
 maxRelHoldSamples = maxRelHoldMs*maxSR;
 relHoldMs = SmootherGroup(hslider("[0]rel hold[unit:ms][scale:log]", 50, 0.1, maxRelHoldMs*1000, 0.1));
@@ -1383,13 +1385,13 @@ compressor_OLD(l, r) = l@latency*gain, r@latency*gain, scopeGain, gain
         rawAndPlay = compression_gain_mono_db_auto(1, thres, 0, max(abs(l), abs(r)):ba.linear2db);
         rawGR = rawAndPlay:(_, !);
         gain = lookaheadAttackReleaseSmoother(nAtt, nRel, maxAtt, rawGR):grMeter:db2linearFast;
-        scopeGain = rawAndPlay:select2(SmootherGroup(checkbox("[99]playGain"))):db2linearFast@(nAtt-1);
+        scopeGain = rawAndPlay:select2(SmootherGroup(checkbox("[99]playGain"))):db2linearFast@alignLat;
 
         // dj_look_samples: the DJ gain rawGR(t) is planned for the
         // input sample dj_look_samples further in the past, so play
         // alignment gains that term. The rawGR play tap stays at
-        // @(nAtt-1): rawGR itself already carries the extra shift.
-        latency = nAtt-1+rel_hold_samples+dj_look_samples;
+        // @alignLat: rawGR itself already carries the extra shift.
+        latency = alignLat+rel_hold_samples+dj_look_samples;
     };
 
 // alternative entry points: relAutomationBench, full_demo,
@@ -1416,19 +1418,19 @@ full_demo = testSignal@latency, rawGR, gain
         // dj_look_samples: the DJ gain rawGR(t) is planned for the
         // input sample dj_look_samples further in the past, so play
         // alignment gains that term. The rawGR play tap stays at
-        // @(nAtt-1): rawGR itself already carries the extra shift.
-        latency = nAtt-1+rel_hold_samples+dj_look_samples;
+        // @alignLat: rawGR itself already carries the extra shift.
+        latency = alignLat+rel_hold_samples+dj_look_samples;
     };
 demoGR = MainGroup(demo(testSignal))
     with {
-        demo(audio) = grPlay, smoothed, dv, holdGR@(nAtt-1)
+        demo(audio) = grPlay, smoothed, dv, holdGR@alignLat
             with {
                 rawGR = gain_computer(strength, thresh, knee, ba.linear2db(abs(audio))):ba.db2linear;
-                grPlay = rawGR@(nAtt-1+rel_hold_samples);
+                grPlay = rawGR@(alignLat+rel_hold_samples);
                 smoothed = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
                 holdGR = releaseHold(rawGR);
                 // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
-                dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@(nAtt-1);
+                dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
 
                 gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
                 Rel = max(1, int(gainRel*ma.SR));
@@ -1444,7 +1446,8 @@ compressor(l, r) = l@latency*gain, r@latency*gain, gain, rawGR@latency
         gain = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
         holdGR = releaseHold(rawGR);
         // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
-        dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@(nAtt-1);
+        // dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
+        dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
 
         gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
         Rel = max(1, int(gainRel*ma.SR));
@@ -1452,7 +1455,7 @@ compressor(l, r) = l@latency*gain, r@latency*gain, gain, rawGR@latency
         thresh = SmootherGroup(hslider("thresDJ", 0, -20, 20, 0.1));
         knee = SmootherGroup(hslider("knee", 0, 0, 30, 0.1));
 
-        latency = nAtt-1+rel_hold_samples;
+        latency = alignLat+rel_hold_samples;
     };
 
 // TODO: put smoothing after channel-link in N-chan version
