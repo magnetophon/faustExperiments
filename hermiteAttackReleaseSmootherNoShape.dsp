@@ -1378,7 +1378,7 @@ gain_computer(strength, thresh, knee, level) = select3((level>(thresh-(knee/2)))
 // the demo keep ba.db2linear.
 db2linearFast(x) = exp(x*(log(10.0)*0.05));
 
-compressor(l, r) = l@latency*gain, r@latency*gain, scopeGain, gain
+compressor_OLD(l, r) = l@latency*gain, r@latency*gain, scopeGain, gain
     with {
         rawAndPlay = compression_gain_mono_db_auto(1, thres, 0, max(abs(l), abs(r)):ba.linear2db);
         rawGR = rawAndPlay:(_, !);
@@ -1395,7 +1395,8 @@ compressor(l, r) = l@latency*gain, r@latency*gain, scopeGain, gain
 // alternative entry points: relAutomationBench, full_demo,
 // MainGroup(compressor), slidingMinIdxBankAtt(nAtt, maxAtt)
 process = // relAutomationBench;
-demoGR;
+// demoGR;
+MainGroup(compressor);
 
 // both a benchtest and a parameter automation demo
 relAutomationBench = (smoother~_), benchTest@maxAtt//, (mAtt/nAtt), (mRel/nRel)// relAutomationBench = smoother, benchTest@maxAtt, (mRel/nRel)
@@ -1420,25 +1421,14 @@ full_demo = testSignal@latency, rawGR, gain
     };
 demoGR = MainGroup(demo(testSignal))
     with {
-        demo(audio) = grPlay, smoothed, DJ, holdGR@(nAtt-1)
+        demo(audio) = grPlay, smoothed, dv, holdGR@(nAtt-1)
             with {
                 rawGR = gain_computer(strength, thresh, knee, ba.linear2db(abs(audio))):ba.db2linear;
                 grPlay = rawGR@(nAtt-1+rel_hold_samples);
-                // grDJ = rawGR@(nAtt-1);
-                grDJ = rawGR;
-                smoothedMu = ((lookaheadAttackReleaseSmoother(nAtt, nRel, maxAtt, holdGR*0.5+0.5)*-1:muLawExpand(mu))*-1:muLawCompress(mu@(nAtt-1))-0.5)*2;
                 smoothed = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
-                // TODO: why does this break?
-                // smoothed_dB = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR/SmootherGroup(hslider("div", 1, 1, 100, 0.1)):ba.linear2db);
-                smoothed_dB = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, ba.linear2db(holdGR)):ba.db2linear;
-                // smoothed_dB = ((holdGR/div):ba.linear2db:ba.db2linear)*div;
-                div = SmootherGroup(hslider("div", 1, 0.1, 100, 0.1));
                 holdGR = releaseHold(rawGR);
-                // DJ = compression_gain_mono_db_auto(strength, thresh, knee, ba.linear2db(grDJ)):par(i, 2, _@(nAtt-1)):(ba.db2linear, _);
-                DJ = compression_gain_mono_db_auto(strength, thresh, knee, ba.linear2db(grDJ)):par(i, 2, _@(nAtt-1)):(ba.db2linear, _);
-                DJgain = DJ:(_, !);
                 // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
-                dv = DJ:(!, _);
+                dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@(nAtt-1);
 
                 gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
                 Rel = max(1, int(gainRel*ma.SR));
@@ -1448,15 +1438,32 @@ demoGR = MainGroup(demo(testSignal))
             };
     };
 
-// Outputs (gain, holdGain): the DJ gain and the hold-processed raw GR it chases.
+compressor(l, r) = l@latency*gain, r@latency*gain, gain, rawGR@latency
+    with {
+        rawGR = gain_computer(strength, thresh, knee, ba.linear2db(max(abs(l), abs(r)))):ba.db2linear;
+        gain = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
+        holdGR = releaseHold(rawGR);
+        // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
+        dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@(nAtt-1);
+
+        gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
+        Rel = max(1, int(gainRel*ma.SR));
+        strength = 1;
+        thresh = SmootherGroup(hslider("thresDJ", 0, -20, 20, 0.1));
+        knee = SmootherGroup(hslider("knee", 0, 0, 30, 0.1));
+
+        latency = nAtt-1+rel_hold_samples;
+    };
+
 // TODO: put smoothing after channel-link in N-chan version
-compression_gain_mono_db_auto(strength, thresh, knee, rawGR) = loop~(_, _, _):(_, !, _)
+releaseSpeed(strength, thresh, knee, rawGR) = loop~(_, _, _):(!, !, _)
     with {
         loop(prevGain, prevRef, prevDv) = gain, ref, dv
             with {
                 holdGain = rawGR:releaseHold;
 
-                gain = smootherARorder(4, 4, 4, gainRel, gainAtt, holdGain);
+                // gain = smootherARorder(4, 4, 4, gainRel, gainAtt, holdGain);
+                gain = smootherARorder(4, 4, 4, gainRel, gainAtt, holdGain):min(holdGain+attOvershoot);
 
                 Rel = max(1, int(gainRel*ma.SR));
                 // gain = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGain);
