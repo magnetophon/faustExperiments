@@ -1420,7 +1420,7 @@ full_demo = testSignal@latency, rawGR, gain
     };
 demoGR = MainGroup(demo(testSignal))
     with {
-        demo(rawGR) = grPlay, smoothed, dv, DJ, holdGR@(nAtt-1)
+        demo(rawGR) = grPlay, smoothed, DJ, holdGR@(nAtt-1)
             with {
 
                 grPlay = rawGR@(nAtt-1+rel_hold_samples);
@@ -1478,8 +1478,10 @@ compression_gain_mono_db_auto(strength, thresh, knee, level) = loop~(_, _, _):(_
                 refRel = it.interpolate_linear(prevDv,
                     transitionTime,
                     singleprecisionMAX/128);
+                // TODO: why not this?
+                // refRel = transitionTime;
                 fastGR = (prevGain-prevRef);
-                dv = (fastGR/transitionRange):max(0):min(1):pow(_, SmootherGroup(hslider("power", 3, 1, 13, 0.01))):dvMeter;
+                dv = (fastGR/transitionRange):max(0):min(1):pow(_, SmootherGroup(hslider("power", 1, 0.01, 4, 0.01))):dvMeter;
             };
     };
 
