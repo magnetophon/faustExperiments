@@ -1380,20 +1380,6 @@ gain_computer(strength, thresh, knee, level) = select3((level>(thresh-(knee/2)))
 // the demo keep ba.db2linear.
 db2linearFast(x) = exp(x*(log(10.0)*0.05));
 
-compressor_OLD(l, r) = l@latency*gain, r@latency*gain, scopeGain, gain
-    with {
-        rawAndPlay = compression_gain_mono_db_auto(1, thres, 0, max(abs(l), abs(r)):ba.linear2db);
-        rawGR = rawAndPlay:(_, !);
-        gain = lookaheadAttackReleaseSmoother(nAtt, nRel, maxAtt, rawGR):grMeter:db2linearFast;
-        scopeGain = rawAndPlay:select2(SmootherGroup(checkbox("[99]playGain"))):db2linearFast@alignLat;
-
-        // dj_look_samples: the DJ gain rawGR(t) is planned for the
-        // input sample dj_look_samples further in the past, so play
-        // alignment gains that term. The rawGR play tap stays at
-        // @alignLat: rawGR itself already carries the extra shift.
-        latency = alignLat+rel_hold_samples+dj_look_samples;
-    };
-
 // alternative entry points: relAutomationBench, full_demo,
 // MainGroup(compressor), slidingMinIdxBankAtt(nAtt, maxAtt)
 process = // relAutomationBench;
@@ -1409,17 +1395,6 @@ relAutomationBench = (smoother~_), benchTest@maxAtt//, (mAtt/nAtt), (mRel/nRel)/
         // mAtt = nAtt*os.lf_sawpos(13):si.smoo:max(42):min(maxAtt);
         mAtt = nAtt;
         benchTest = testSignal1;
-    };
-full_demo = testSignal@latency, rawGR, gain
-    with {
-        rawGR = compression_gain_mono_db_auto(1, thres, 0, testSignal):(_, !);
-        gain = lookaheadAttackReleaseSmoother(nAtt, nRel, maxAtt, rawGR):grMeter;
-
-        // dj_look_samples: the DJ gain rawGR(t) is planned for the
-        // input sample dj_look_samples further in the past, so play
-        // alignment gains that term. The rawGR play tap stays at
-        // @alignLat: rawGR itself already carries the extra shift.
-        latency = alignLat+rel_hold_samples+dj_look_samples;
     };
 demoGR = MainGroup(demo(testSignal))
     with {
