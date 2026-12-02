@@ -1296,14 +1296,15 @@ testSignal3 = testSignal1:relFollow
 // --- Smoother parameters ---
 // compile-time maximum: 50 ms at maxSR. Lower maxSR if you never run
 // above 48/96k, to save memory and a few reduce stages.
-maxSR = 192000;
+// maxSR = 192000;
+maxSR = 48000;
 maxAttMs = 0.05;
 maxAtt = int(maxAttMs*maxSR);
 alignLat = maxAtt-1;
 maxRelHoldMs = maxAttMs+maxRelMs;
 maxRelHoldSamples = maxRelHoldMs*maxSR;
 relHoldMs = SmootherGroup(hslider("[0]rel hold[unit:ms][scale:log]", 50, 0.1, maxRelHoldMs*1000, 0.1));
-attMs = SmootherGroup(hslider("[1]attack lookahead [unit:ms]", 25, 0, 50, 0.1));
+attMs = SmootherGroup(hslider("[1]attack lookahead [unit:ms]", 25, 0, maxAttMs*1000, 0.1));
 // nAtt = max(1, min(maxAtt, int(attMs*0.001*ma.SR))):si.smoo:max(1):min(maxAtt);
 nAtt = max(1, min(maxAtt, int(attMs*0.001*ma.SR)));
 maxRelMs = 0.2;
@@ -1405,7 +1406,7 @@ demoGR = MainGroup(demo(testSignal))
                 smoothed = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
                 holdGR = releaseHold(rawGR);
                 // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
-                dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
+                dv = gainAndReleaseSpeed(strength, thresh, knee, ba.linear2db(rawGR)):(!, _)@alignLat;
 
                 gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
                 Rel = max(1, int(gainRel*ma.SR));
@@ -1415,14 +1416,20 @@ demoGR = MainGroup(demo(testSignal))
             };
     };
 
-compressor(l, r) = l@latency*gain, r@latency*gain, gain, rawGR@latency
+compressor(l, r) = l@latency*gain, r@latency*gain, gain, holdGR@alignLat, attAdd/maxAtt, rawGR@latency
     with {
         rawGR = gain_computer(strength, thresh, knee, ba.linear2db(max(abs(l), abs(r)))):ba.db2linear;
-        gain = lookaheadAttackReleaseSmoother(nAtt, Rel, maxAtt, holdGR);
+        gain = lookaheadAttackReleaseSmoother(attAdd, Rel, maxAtt, holdGR);
+
+        attAdd = (((1+_)*addOne)~_)+nAtt:min(maxAtt-1):max(0)@(alignLat-1-nAtt);
+        // attAdd = (((1+_)*addOne)~_)+nAtt:min(maxAtt-1):max(0);
+        addOne = (holdGR==holdGR')&(holdGR!=1);
+
         holdGR = releaseHold(rawGR);
         // TODO: HP dv. to accentuate changes? (add or myult with orig dv?)
         // dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
-        dv = releaseSpeed(strength, thresh, knee, ba.linear2db(rawGR))@alignLat;
+        dv = gainAndReleaseSpeed(strength, thresh, knee, ba.linear2db(rawGR)):(!, _)@alignLat;
+        rtGain = gainAndReleaseSpeed(strength, thresh, knee, ba.linear2db(rawGR)):(_, !)@alignLat;
 
         gainRel = interpolate_logarithmic(dv, endRelease, startRelease);
         Rel = max(1, int(gainRel*ma.SR));
@@ -1434,7 +1441,7 @@ compressor(l, r) = l@latency*gain, r@latency*gain, gain, rawGR@latency
     };
 
 // TODO: put smoothing after channel-link in N-chan version
-releaseSpeed(strength, thresh, knee, rawGR) = loop~(_, _, _):(!, !, _)
+gainAndReleaseSpeed(strength, thresh, knee, rawGR) = loop~(_, _, _):(_, !, _)
     with {
         loop(prevGain, prevRef, prevDv) = gain, ref, dv
             with {
