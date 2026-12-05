@@ -13,6 +13,15 @@ import("stdfaust.lib");
 // strength pre-post switch
 // use only pos error for att and neg for rel
 
+// just below what the knob displays, so it shows as 0
+minCF = 0.0004999;
+maxCF = 303;
+fps  = 15;
+maxHold = 192000/fps;
+meter_hold = ma.SR/fps; // assume 15 FPS
+// use hold for meters, so we don't miss anything at low frame rate
+useHold = 1;
+USE_OVERSAMPLING = 1;
 
 process = oneEuroCompressor(si.bus(2));
 
@@ -21,11 +30,26 @@ oneEuroCompressor(ins) =
   (
     (
       compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
-      : par(i, N, GRmeter:ba.db2linear)
+      : (par(i, N, GRmeter)<:(si.bus(N*2)))
     )
   , si.bus(N)
   )
-  :groupMult(N)
+  : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
+  :(si.bus(N), groupMult(N))
+  : ro.interleave(N,2)
+  : par(i, N,((_<:(_,_)),_): (_, (((_*dynDrive*-1+drive):ba.db2linear)*_)))
+  : ro.interleave(2,N)
+  : (par(i, N,
+         // The second order antialiasing functions introduce a one-sample delay in the path
+         // Another sample of latency for the limiter
+         // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+         // we can't just _@1 because then we are missing the lp
+         // we also can't _@1:lp:lp
+         // because the upsamples lp is different from the non upsampled one
+         upSample(upFactor,_@upFactor)
+        ),par(i, N, upSample(upFactor,saturator(upFactor))))
+  : ro.interleave(N,2)
+  : par(i, N, (((_*dynDrive)-drive:ba.db2linear)*_))
 with {
   N= outputs(ins);
 };
@@ -77,6 +101,40 @@ gain_computer(strength,thresh,knee,level) =
           (level-thresh))
   : max(0)*-strength;
 
+
+
+saturator(factor,x) =
+  (x
+   // The second order antialiasing functions introduce a one-sample delay in the path
+   // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+   : aa.softclipQuadratic2*saturatorMix*0.5
+     // so together with the @(factor-1), this equals 1 sample in the regular domain
+   : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
+  + (x@factor)*(1-saturatorMix)
+with {
+  HSfreq = 20000;
+  HSq = 0.343;
+  // softclipQuadratic2 darkens the sound whne not oversampled
+  HSgain =
+    9*(factor==1);
+};
+
+
+
+
+  // 9*pow(saturatorMix,1-saturatorMix);
+
+  upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
+  upSampleRaw(0) = proc;
+  upSampleRaw(1) = (factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp));
+  SRraw = fconstant(int fSamplingFreq, <math.h>);
+  lp = _<:select2(up,_,fi.lowpass6e(19000 * ma.SR / SRraw)):>_;  // 19 kHz at the inner rate 
+  up = factor>1;
+  Nin = inputs(proc);
+  Nout = outputs(proc);
+};
+
+
 holdMinMeter(0,meter) = meter;
 holdMinMeter(1,meter) =
   attach(_<:(_,(ba.slidingMin(meter_hold,maxHold):meter)));
@@ -104,15 +162,6 @@ groupMult(N) = groupOp(N,*);
 groupAdd(N) = groupOp(N,+);
 
 
-minAttack = 0.00042;
-maxCF = 303;
-minCF = 0.0004999;
-fps  = 15;
-maxHold = 192000/fps;
-meter_hold = ma.SR/fps; // assume 15 FPS
-// use hold for meters, so we don't miss anything at low frame rate
-useHold = 1;
-
 
 sidechainHP =
   detectorGroup(paramsGroup(
@@ -135,9 +184,9 @@ detectorAtt =
 with {
   index = 1;
   default = minX;
-  minX = minAttack;
+  minX = minCF;
   maxX = 0.042;
-  stepsize = minAttack;
+  stepsize = minCF;
 };
 
 detectorRel =
@@ -148,9 +197,9 @@ detectorRel =
 with {
   index = 2;
   default = minX;
-  minX = minAttack;
+  minX = minCF;
   maxX = 0.404;
-  stepsize = minAttack;
+  stepsize = minCF;
 };
 
 thresh =
@@ -211,7 +260,7 @@ attFcMin =
 with {
   index = 0;
   default = minX;
-  minX = minAttack;
+  minX = minCF;
   maxX = maxCF;
   stepsize =  0.001;
 };
@@ -225,7 +274,7 @@ attBeta =
 with {
   index = 1;
   default = 0.303;
-  minX = minAttack;
+  minX = minCF;
   maxX = 1;
   stepsize =  0.001;
 };
@@ -239,7 +288,7 @@ attFcDer =
 with {
   index = 2;
   default = 42;
-  minX = minAttack;
+  minX = minCF;
   maxX = 909;
   stepsize =  0.001;
 };
@@ -252,7 +301,7 @@ relFcMin =
 with {
   index = 0;
   default = minX;
-  minX = minAttack;
+  minX = minCF;
   maxX = 42;
   stepsize =  0.001;
 };
@@ -265,7 +314,7 @@ relBeta =
 with {
   index = 1;
   default = 0.042;
-  minX = minAttack;
+  minX = minCF;
   maxX = 1;
   stepsize =  0.001;
 };
@@ -279,11 +328,60 @@ relFcDer =
 with {
   index = 2;
   default = 6.9;
-  minX = minAttack;
+  minX = minCF;
   maxX = 42;
   stepsize =  0.001;
 };
 
+drive =
+  saturatorGroup(
+    hslider("[%index] drive [style:knob][unit:dB]",
+            default, minX, maxX, stepsize))
+  :si.smoo
+   - thresh
+with {
+  index = 0;
+  default = -8.4;
+  minX = -42;
+  maxX = 42;
+  stepsize = 0.1;
+};
+dynDrive =
+  saturatorGroup(
+    hslider("[%index] dynamic drive [style:knob]",
+            default, minX, maxX, stepsize)) :si.smoo
+with {
+  index = 1;
+  default = 0;
+  minX = -30;
+  maxX = 30;
+  stepsize = 0.1;
+};
+saturatorMix =
+  saturatorGroup(
+    hslider("[%index] saturator mix [style:knob]",
+            default, minX, maxX, stepsize)) :si.smoo
+with {
+  index = 2;
+  default = 0.42;
+  minX = 0;
+  maxX = 1;
+  stepsize = 0.001;
+};
+
+upFactor = upFactorRaw(USE_OVERSAMPLING)
+with {
+  upFactorRaw(0) = 1;
+  upFactorRaw(1) =
+    saturatorGroup(
+      pow(2, hslider("[%index] oversampling [style:knob]",
+                     default, minX, maxX, stepsize)) :int);
+  index = 3;
+  default = 0;
+  minX = 0;
+  maxX = 2;
+  stepsize = 1;
+};
 mainGroup(x) = vgroup("[0]",x);
 inputGroup(x) = mainGroup(hgroup("[0] input", x));
 smootherGroup(x) = mainGroup(hgroup("[1] smoother", x));
