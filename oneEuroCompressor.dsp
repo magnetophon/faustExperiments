@@ -339,7 +339,7 @@ drive =
    - thresh
 with {
   index = 0;
-  default = -8.4;
+  default = -1.3;
   minX = -42;
   maxX = 42;
   stepsize = 0.1;
@@ -350,7 +350,7 @@ dynDrive =
             default, minX, maxX, stepsize)) :si.smoo
 with {
   index = 1;
-  default = 0;
+  default = -28;
   minX = -42;
   maxX = 42;
   stepsize = 0.1;
@@ -361,7 +361,7 @@ saturatorMix =
             default, minX, maxX, stepsize)) :si.smoo
 with {
   index = 2;
-  default = 0.42;
+  default = 1;
   minX = 0;
   maxX = 1;
   stepsize = 0.001;
@@ -375,7 +375,7 @@ with {
       pow(2, hslider("[%index] oversampling [style:knob]",
                      default, minX, maxX, stepsize)) :int);
   index = 3;
-  default = 0;
+  default = 2;
   minX = 0;
   maxX = 2;
   stepsize = 1;
