@@ -37,24 +37,21 @@ oneEuroCompressor(ins) =
   : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
   :(si.bus(N), groupMult(N))
   : ro.interleave(N,2)
-  : par(i, N,((_<:(_,_)),_): (_, (((_*dynDrive*-1+drive):ba.db2linear)*_)))
-  : ro.interleave(2,N)
-  : (par(i, N,
-         // The second order antialiasing functions introduce a one-sample delay in the path
-         // Another sample of latency for the limiter
-         // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
-         // we can't just _@1 because then we are missing the lp
-         // we also can't _@1:lp:lp
-         // because the upsamples lp is different from the non upsampled one
-         upSample(upFactor,_@upFactor)
-        ),par(i, N, upSample(upFactor,saturator(upFactor))))
-  : ro.interleave(N,2)
-  : par(i, N, (((_*dynDrive)-drive:ba.db2linear)*_))
+  : par(i, N, upSample(upFactor,saturator(upFactor)))
 with {
   N= outputs(ins);
 };
 
-
+delaycom(upFactor) =
+  par(i, N,
+      // The second order antialiasing functions introduce a one-sample delay in the path
+      // Another sample of latency for the limiter
+      // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+      // we can't just _@1 because then we are missing the lp
+      // we also can't _@1:lp:lp
+      // because the upsamples lp is different from the non upsampled one
+      upSample(upFactor,_@upFactor)
+     );
 
 compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
   (ins)
@@ -103,13 +100,14 @@ gain_computer(strength,thresh,knee,level) =
 
 
 
-saturator(factor,x) =
-  (x
+saturator(factor, GRdB, x) =
+  ((((GRdB*dynDrive*-1+drive):ba.db2linear)*x)
    // The second order antialiasing functions introduce a one-sample delay in the path
    // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
    : aa.softclipQuadratic2*saturatorMix*0.5
      // so together with the @(factor-1), this equals 1 sample in the regular domain
    : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
+  * ((GRdB*dynDrive)-drive:ba.db2linear)
   + (x@factor)*(1-saturatorMix)
 with {
   HSfreq = 20000;
@@ -122,9 +120,9 @@ with {
 
 
 
-  // 9*pow(saturatorMix,1-saturatorMix);
+// 9*pow(saturatorMix,1-saturatorMix);
 
-  upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
+upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
   upSampleRaw(0) = proc;
   upSampleRaw(1) = (factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp));
   SRraw = fconstant(int fSamplingFreq, <math.h>);
@@ -353,8 +351,8 @@ dynDrive =
 with {
   index = 1;
   default = 0;
-  minX = -30;
-  maxX = 30;
+  minX = -42;
+  maxX = 42;
   stepsize = 0.1;
 };
 saturatorMix =
