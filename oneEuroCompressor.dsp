@@ -29,15 +29,28 @@ oneEuroCompressor(ins) =
   ins<:
   (
     (
-      compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
-      : (par(i, N, GRmeter)<:(si.bus(N*2)))
+      (
+        compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
+        : (par(i, N, GRmeter)<:(si.bus(N*2)))
+      )
+    , si.bus(N)
     )
-  , si.bus(N)
-  )
-  : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
-  :(si.bus(N), groupMult(N))
-  : ro.interleave(N,2)
-  : par(i, N, upSample(upFactor,saturator(upFactor)))
+    : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
+    :(si.bus(N), groupMult(N))
+    : ro.interleave(N,2)
+    : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet)
+)
+, (si.bus(N):par(i, N,
+                 // The second order antialiasing functions introduce a one-sample delay in the path
+                 // Another sample of latency for the limiter
+                 // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+                 // we can't just _@2 because then we are missing the lp
+                 // we also can't _@2:lp:lp
+                 // because the upsamples lp is different from the non upsampled one
+                 upSample(upFactor,_@(2*upFactor))
+                 *(1-dryWet)))
+: groupAdd(N)
+: par(i, N, outputMeter)
 with {
   N= outputs(ins);
 };
@@ -107,7 +120,7 @@ saturator(factor, GRdB, x) =
    : aa.softclipQuadratic2*saturatorMix*0.5
      // so together with the @(factor-1), this equals 1 sample in the regular domain
    : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
-  * ((GRdB*dynDrive)-drive:ba.db2linear)
+  * ((GRdB*dynDrive) - drive + makeup:ba.db2linear)
   + (x@factor)*(1-saturatorMix)
 with {
   HSfreq = 20000;
@@ -140,6 +153,16 @@ holdMaxMeter(0,meter) = meter;
 holdMaxMeter(1,meter) =
   attach(_<:(_,(ba.slidingMax(meter_hold,maxHold):meter)));
 
+auto_makeup = -6.6 - (3/4) * thresh;
+makeup =
+  makeupKnob*(1-autoMakeUp)
+  + auto_makeup * autoMakeUp;
+
+///////////////////////////////////////////////////////////////////////////////
+//                                    GUI                                    //
+///////////////////////////////////////////////////////////////////////////////
+
+
 detectorMeterDB =
   detectorGroup(metersGroup(
                    holdMaxMeter(useHold,
@@ -157,7 +180,9 @@ gcMeter =
 
 groupOp(N,op) = ro.interleave(N,2) : par(i,N,op);
 groupMult(N) = groupOp(N,*);
-groupAdd(N) = groupOp(N,+);
+// groupAdd(N) = groupOp(N,+);
+// more readable block diagram:
+groupAdd(N) = si.bus(N*2):>si.bus(N);
 
 
 
@@ -380,6 +405,31 @@ with {
   maxX = 2;
   stepsize = 1;
 };
+
+autoMakeUp =
+  mixerGroup(
+    checkbox("[4]auto makeup")):si.smoo;
+
+makeupKnob =
+  mixerGroup(
+    hslider("[5]makeup [style:knob][unit:dB]", 0, -30, 30 , 0.1)):si.smoo;
+
+dryWet =
+  mixerGroup(
+    hslider("[6]dry/wet [style:knob]", 1, 0, 1 , 0.001))
+  :si.smoo
+   * (1-bypass);
+
+bypass =
+  mixerGroup(
+    checkbox("[7]bypass")):si.smoo;
+
+outputMeter =
+  outGroup(satMixGroup(metersGroup(
+                          holdMaxMeter(useHold,
+                                       attach(_<:(_,(ba.linear2db:hbargraph("[1] output [unit:dB]", -60, 0))))
+                                      ))));
+
 mainGroup(x) = vgroup("[0]",x);
 inputGroup(x) = mainGroup(hgroup("[0] input", x));
 smootherGroup(x) = mainGroup(hgroup("[1] smoother", x));
