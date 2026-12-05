@@ -53,19 +53,6 @@ with {
 };
 };
 
-ioneEuroAttRel(attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer,x) =
-  loop(x)~_
-with {
-  loop(prev,x) = fi.oneEuro(derivativeCutoff, beta, minCutoff,x)
-  with {
-  derivativeCutoff = select2(attacking,relFcDer,attFcDer);
-  beta = select2(attacking,relBeta,attBeta);
-  minCutoff = select2(attacking,relFcMin,attFcMin);
-  attacking = x<prev;
-};
-
-};
-
 
 
 detector(sidechainHP,att,rel) =
@@ -216,7 +203,7 @@ with {
 attBeta =
   (attGroup(paramsGroup(
                hslider("[%index] att beta [scale:log][style:knob]", default, minX, maxX, stepsize)
-             ))-(minCF*0.5))
+             ))-minCF)
   * 0.0005
 with {
   index = 3;
@@ -255,8 +242,8 @@ with {
 relBeta =
   (relGroup(paramsGroup(
                hslider("[%index] rel beta [scale:log][style:knob]", default, minX, maxX, stepsize)
-            ))-(minCF*0.5))
-* 0.0005
+             ))-minCF)
+  * 0.0005
 with {
   index = 3;
   default = 0.303;
