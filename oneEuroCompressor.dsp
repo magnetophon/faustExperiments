@@ -431,7 +431,7 @@ autoMakeUp =
 
 makeupKnob =
   mixerGroup(
-    hslider("[5]makeup [style:knob][unit:dB]", 10.7, -30, 30 , 0.1)):si.smoo;
+    hslider("[5]makeup [style:knob][unit:dB]", 8.5, -30, 30 , 0.1)):si.smoo;
 
 dryWet =
   mixerGroup(
