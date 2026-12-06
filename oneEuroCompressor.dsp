@@ -231,7 +231,7 @@ thresh =
                      )):si.smoo
 with  {
   index = 0;
-  default = -21;
+  default = -30;
   minX = -42;
   maxX = 13;
   stepsize =  0.001;
@@ -323,7 +323,7 @@ relFcMin =
             ))-minX
 with {
   index = 0;
-  default = minX;
+  default = 0.404;
   minX = minCF;
   maxX = 42;
   stepsize =  0.001;
@@ -412,7 +412,7 @@ autoMakeUp =
 
 makeupKnob =
   mixerGroup(
-    hslider("[5]makeup [style:knob][unit:dB]", 5.7, -30, 30 , 0.1)):si.smoo;
+    hslider("[5]makeup [style:knob][unit:dB]", 10.7, -30, 30 , 0.1)):si.smoo;
 
 dryWet =
   mixerGroup(
