@@ -12,6 +12,10 @@ import("stdfaust.lib");
 // give derivative (actualy tracking error) an offset, so it always thinks we have some GR to do.
 // strength pre-post switch
 // use only pos error for att and neg for rel
+// add feedback/feedforward knob before detector
+// make makeup db2linear (and others?) control rate
+// make oversamoling ondemand: when dryWet & saturatorMix are both >0
+// investigate clicks when changing oversample rate
 
 // just below what the knob displays, so it shows as 0
 minCF = 0.0004999;
@@ -23,22 +27,24 @@ meter_hold = ma.SR/fps; // assume 15 FPS
 useHold = 1;
 USE_OVERSAMPLING = 1;
 
-process = oneEuroCompressor(si.bus(2));
+process = oneEuroCompressor(si.bus(3));
 
 oneEuroCompressor(ins) =
   ins<:
   (
     (
       (
-        compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
-        : (par(i, N, GRmeter)<:(si.bus(N*2)))
-      )
+        (
+          compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
+          : (par(i, N, GRmeter)<:(si.bus(N*2)))
+        )
     , si.bus(N)
     )
-    : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
-    :(si.bus(N), groupMult(N))
-    : ro.interleave(N,2)
-    : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet*ba.db2linear(makeup))
+    : (par(i, N, ba.db2linear),ro.crossnn(N))
+    :(groupMult(N), si.bus(N))
+    )~si.bus(N)
+      : ro.interleave(N,2)
+      : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet*ba.db2linear(makeup))
   )
 , (si.bus(N):par(i, N,
                  // The second order antialiasing functions introduce a one-sample delay in the path
@@ -66,8 +72,11 @@ delaycom(upFactor) =
       upSample(upFactor,_@upFactor)
      );
 
-compression_gain_db(thresh,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
-  (ins)
+compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
+  // (ins,ins)
+  (par(i, N, _*FB), par(i, N, _*(1-FB)))
+  // :>si.bus(N)
+  : ro.interleave(N,2): par(i, N, max)
   : par(i, N,
         detector(sidechainHP,
                  detectorAtt,detectorRel)
@@ -113,7 +122,7 @@ gain_computer(strength,thresh,knee,level) =
 
 
 
-saturator(factor, GRdB, x) =
+saturator(factor, x, GRdB) =
   ((((GRdB*dynDrive*-1+drive):ba.db2linear)*x)
    // The second order antialiasing functions introduce a one-sample delay in the path
    // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
@@ -186,11 +195,21 @@ groupAdd(N) = si.bus(N*2):>si.bus(N);
 
 
 
+FB =
+  detectorGroup(paramsGroup(
+                   hslider("[%index] feedback [style:knob]", default, minX, maxX, stepsize)
+                 )):si.smoo
+with {
+  index = 0;
+  default = 0;
+  minX = 0;
+  maxX = 1;
+  stepsize =  0.001;
+};
 sidechainHP =
   detectorGroup(paramsGroup(
                    hslider("[%index] sidechain HP [scale:log][style:knob][unit:Hz]", default, minX, maxX, stepsize)
                  ))
-  // TODO: do we need smoo?
 with {
   index = 0;
   default = 157;
