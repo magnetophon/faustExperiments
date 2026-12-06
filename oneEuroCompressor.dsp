@@ -47,10 +47,10 @@ oneEuroCompressor(ins) =
                  // we can't just _@2 because then we are missing the lp
                  // we also can't _@2:lp:lp
                  // because the upsamples lp is different from the non upsampled one
-                 upSample(upFactor,_@(2*upFactor))
-                 *(1-dryWet)))
-: groupAdd(N)
-: par(i, N, outputMeter)
+                 upSample(upFactor,_@(upFactor))
+                 *(1-dryWet')))
+  : groupAdd(N)
+  : par(i, N, outputMeter)
 with {
   N= outputs(ins);
 };
@@ -120,7 +120,7 @@ saturator(factor, GRdB, x) =
    : aa.softclipQuadratic2*saturatorMix*0.5
      // so together with the @(factor-1), this equals 1 sample in the regular domain
    : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
-  * ((GRdB*dynDrive) - drive + makeup:ba.db2linear)
+  * (((GRdB*dynDrive) - drive)@factor + makeup:ba.db2linear)
   + (x@factor)*(1-saturatorMix)
 with {
   HSfreq = 20000;
@@ -412,7 +412,7 @@ autoMakeUp =
 
 makeupKnob =
   mixerGroup(
-    hslider("[5]makeup [style:knob][unit:dB]", 2.8, -30, 30 , 0.1)):si.smoo;
+    hslider("[5]makeup [style:knob][unit:dB]", 5.7, -30, 30 , 0.1)):si.smoo;
 
 dryWet =
   mixerGroup(
