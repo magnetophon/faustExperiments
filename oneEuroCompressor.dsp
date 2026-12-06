@@ -38,8 +38,8 @@ oneEuroCompressor(ins) =
     : (si.bus(N), par(i, N, ba.db2linear), si.bus(N))
     :(si.bus(N), groupMult(N))
     : ro.interleave(N,2)
-    : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet)
-)
+    : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet*ba.db2linear(makeup))
+  )
 , (si.bus(N):par(i, N,
                  // The second order antialiasing functions introduce a one-sample delay in the path
                  // Another sample of latency for the limiter
@@ -120,7 +120,7 @@ saturator(factor, GRdB, x) =
    : aa.softclipQuadratic2*saturatorMix*0.5
      // so together with the @(factor-1), this equals 1 sample in the regular domain
    : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
-  * (((GRdB*dynDrive) - drive)@factor + makeup:ba.db2linear)
+  * (((GRdB*dynDrive) - drive)@factor :ba.db2linear)
   + (x@factor)*(1-saturatorMix)
 with {
   HSfreq = 20000;
