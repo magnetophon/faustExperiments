@@ -27,7 +27,7 @@ meter_hold = ma.SR/fps; // assume 15 FPS
 useHold = 1;
 USE_OVERSAMPLING = 1;
 
-process = oneEuroCompressor(si.bus(3));
+process = oneEuroCompressor(si.bus(2));
 
 oneEuroCompressor(ins) =
   ins<:
@@ -74,7 +74,7 @@ delaycom(upFactor) =
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
   // (ins,ins)
-  (par(i, N, _*FB), par(i, N, _*(1-FB)))
+  (par(i, N, abs*FB), par(i, N, abs*(1-FB)))
   // :>si.bus(N)
   : ro.interleave(N,2): par(i, N, max)
   : par(i, N,
@@ -431,7 +431,7 @@ autoMakeUp =
 
 makeupKnob =
   mixerGroup(
-    hslider("[5]makeup [style:knob][unit:dB]", 8.5, -30, 30 , 0.1)):si.smoo;
+    hslider("[5]makeup [style:knob][unit:dB]", 10.7, -30, 30 , 0.1)):si.smoo;
 
 dryWet =
   mixerGroup(
