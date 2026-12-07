@@ -41,20 +41,21 @@ oneEuroCompressor(ins) =
           compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
           : (par(i, N, GRmeter)<:(si.bus(N*2)))
         )
-      , si.bus(N)
+      , busN
       )
       : (par(i, N, ba.db2linear),ro.crossnn(N))
-      :(groupMult(N), si.bus(N))
-    )~si.bus(N)
+      :(groupMult(N), busN)
+    )~busN
       : saturators  )
 , dry
-  : (si.bus(N), ro.crossnn(N))
+  : (busN, ro.crossnn(N))
   :(
     groupAdd(N)
     : par(i, N, outputMeter)
-  ),si.bus(N)
+  ),busN
 with {
   N= outputs(ins);
+  busN = si.bus(N);
   dry =
     par(i, N,
         // The second order antialiasing functions introduce a one-sample delay in the path
@@ -83,7 +84,7 @@ delaycom(upFactor) =
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
   (par(i, N, abs*FB), par(i, N, abs*(1-FB)))
-  :>si.bus(N)
+  :>busN
   : par(i, N,
         detector(sidechainHP,
                  detectorAtt,detectorRel)
@@ -91,12 +92,13 @@ compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, at
         : detectorMeterDB
         : gain_computer(1,thresh,knee)
        )
-    <: (si.bus(N),(ba.parallelMin(N) <: si.bus(N))) : ro.interleave(N,2) : par(i,N,(it.interpolate_linear(link)))
+    <: (busN,(ba.parallelMin(N) <: busN)) : ro.interleave(N,2) : par(i,N,(it.interpolate_linear(link)))
   : par(i, N,
         gcMeter
         : oneEuroAttRel(attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer)*strength)
 with {
   N = outputs(ins);
+  busN = si.bus(N);
 };
 
 oneEuroAttRel(attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer) =
