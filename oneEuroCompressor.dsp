@@ -73,10 +73,8 @@ delaycom(upFactor) =
      );
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
-  // (ins,ins)
   (par(i, N, abs*FB), par(i, N, abs*(1-FB)))
-  // :>si.bus(N)
-  : ro.interleave(N,2): par(i, N, max)
+  :>si.bus(N)
   : par(i, N,
         detector(sidechainHP,
                  detectorAtt,detectorRel)
@@ -134,15 +132,13 @@ saturator(factor, x, GRdB) =
 with {
   HSfreq = 20000;
   HSq = 0.343;
-  // softclipQuadratic2 darkens the sound whne not oversampled
+  // softclipQuadratic2 darkens the sound when not oversampled
   HSgain =
     9*(factor==1);
 };
 
 
 
-
-// 9*pow(saturatorMix,1-saturatorMix);
 
 upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
   upSampleRaw(0) = proc;
