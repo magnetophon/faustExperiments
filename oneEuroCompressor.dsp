@@ -18,7 +18,7 @@ import("stdfaust.lib");
 // investigate clicks when changing oversample rate
 // make smoother Nth order
 // investigate extremely high outputs of dynDrive when not oversampling
-// use the oversampled GR as the GR output?
+// use a single smoo for both bypass and dryWet?
 
 // just below what the knob displays, so it shows as 0
 minCF = 0.0004999;
@@ -46,11 +46,8 @@ oneEuroCompressor(ins) =
       : (par(i, N, ba.db2linear),ro.crossnn(N))
       :(groupMult(N), si.bus(N))
     )~si.bus(N)
-  : ro.interleave(N,2)
-  : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*ba.db2linear(makeup)),ba.db2linear)
-  : ro.interleave(2,N)
-  )
-, (upsampledDelay:par(i, N, _*(1-dryWet')))
+      : saturators  )
+, dry
   : (si.bus(N), ro.crossnn(N))
   :(
     groupAdd(N)
@@ -58,7 +55,7 @@ oneEuroCompressor(ins) =
   ),si.bus(N)
 with {
   N= outputs(ins);
-  upsampledDelay =
+  dry =
     par(i, N,
         // The second order antialiasing functions introduce a one-sample delay in the path
         // Another sample of latency for the limiter
@@ -66,7 +63,11 @@ with {
         // we can't just _@2 because then we are missing the lp
         // we also can't _@2:lp:lp
         // because the upsamples lp is different from the non upsampled one
-        upSample(upFactor,_@(upFactor)));
+        upSample(upFactor,_@(upFactor))*(1-dryWet'));
+  saturators =
+    ro.interleave(N,2)
+    : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*ba.db2linear(makeup)),ba.db2linear)
+    : ro.interleave(2,N);
 };
 
 delaycom(upFactor) =
