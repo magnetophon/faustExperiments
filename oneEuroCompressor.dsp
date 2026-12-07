@@ -10,14 +10,14 @@ import("stdfaust.lib");
 // attack keep as is?
 //
 // give derivative (actualy tracking error) an offset, so it always thinks we have some GR to do.
-// strength pre-post switch
+// strength pre-post knob
 // use only pos error for att and neg for rel
-// add feedback/feedforward knob before detector
 // make makeup db2linear (and others?) control rate
 // make oversamoling ondemand: when dryWet & saturatorMix are both >0
 // investigate clicks when changing oversample rate
 // investigate extremely high outputs of dynDrive when not oversampling
 // use a single smoo for both bypass and dryWet?
+// make atmos version
 
 // just below what the knob displays, so it shows as 0
 minCF = 0.0004999;
@@ -68,20 +68,9 @@ with {
         upSample(upFactor,_@(upFactor))*(1-dryWet'));
   saturators =
     ro.interleave(N,2)
-    : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*ba.db2linear(makeup)),ba.db2linear)
+    : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*makeup),ba.db2linear)
     : ro.interleave(2,N);
 };
-
-delaycom(upFactor) =
-  par(i, N,
-      // The second order antialiasing functions introduce a one-sample delay in the path
-      // Another sample of latency for the limiter
-      // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
-      // we can't just _@1 because then we are missing the lp
-      // we also can't _@1:lp:lp
-      // because the upsamples lp is different from the non upsampled one
-      upSample(upFactor,_@upFactor)
-     );
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
   (par(i, N, abs*FB), par(i, N, abs*(1-FB)))
@@ -134,7 +123,7 @@ with {
   // one euro: adaptive cutoff from the filtered derivative
   derivative = (x - prev) * ma.SR;
   derivFilt  = derivative : ema(fcDer);
-  fc         = ((fcMin + beta * abs(derivFilt)) * cutoffCorrection(order)):min(0.45*ma.SR);
+  fc         = ((fcMin + beta * abs(derivFilt)) * cutoffCorrection(order)):min(0.45*ma.SR):max(0);
 
   // stages beyond `order` become pass-through (coeff = 0)
   coeff = exp(-2*ma.PI*ma.T*fc) * (i < order);
@@ -206,8 +195,8 @@ holdMaxMeter(1,meter) =
 
 auto_makeup = -6.6 - (3/4) * thresh;
 makeup =
-  makeupKnob*(1-autoMakeUp)
-  + auto_makeup * autoMakeUp;
+  (makeupKnob*(1-autoMakeUp)
+   + auto_makeup * autoMakeUp):ba.db2linear:si.smoo;
 
 ///////////////////////////////////////////////////////////////////////////////
 //                                    GUI                                    //
@@ -243,7 +232,7 @@ FB =
                  )):si.smoo
 with {
   index = 0;
-  default = 0;
+  default = 0.303;
   minX = 0;
   maxX = 1;
   stepsize =  0.001;
@@ -289,7 +278,7 @@ with {
 thresh =
   gainComputerGroup(paramsGroup(
                        hslider("[%index] threshold [style:knob][unit:dB]", default, minX, maxX, stepsize)
-                     )):si.smoo
+                     ))
 with  {
   index = 0;
   default = -30;
@@ -305,7 +294,7 @@ strength =
                         -minX
 with  {
   index = 1;
-  default = 0.78;
+  default = 1;
   minX = stepsize*0.4999;
   maxX = 5;
   stepsize =  0.01;
@@ -317,7 +306,7 @@ knee =
                      )):si.smoo
 with  {
   index = 2;
-  default = 0;
+  default = 2;
   minX = 0;
   maxX = 42;
   stepsize =  0.1;
@@ -343,10 +332,10 @@ attFcMin =
   - minX
 with {
   index = 0;
-  default = minX;
+  default = 69;
   minX = minCF;
   maxX = maxCF;
-  stepsize =  0.001;
+  stepsize =  1;
 };
 
 attBeta =
@@ -373,7 +362,7 @@ with {
   index = 2;
   default = 42;
   minX = minCF;
-  maxX = 19000;
+  maxX = 909;
   stepsize =  0.001;
 };
 
@@ -384,7 +373,7 @@ attOrder =
           )
 with {
   index = 3;
-  default = 1;
+  default = 3;
   minX = 1;
   maxX = maxOrder;
   stepsize =  1;
@@ -396,7 +385,7 @@ relFcMin =
             ))-minX
 with {
   index = 0;
-  default = 0.404;
+  default = 1.312;
   minX = minCF;
   maxX = 42;
   stepsize =  0.001;
@@ -436,7 +425,7 @@ relOrder =
           )
 with {
   index = 3;
-  default = 1;
+  default = 2;
   minX = 1;
   maxX = maxOrder;
   stepsize =  1;
@@ -446,11 +435,11 @@ drive =
   saturatorGroup(
     hslider("[%index] drive [style:knob][unit:dB]",
             default, minX, maxX, stepsize))
+  - thresh
   :si.smoo
-   - thresh
 with {
   index = 0;
-  default = -1.3;
+  default = -13;
   minX = -42;
   maxX = 42;
   stepsize = 0.1;
@@ -461,7 +450,7 @@ dynDrive =
             default, minX, maxX, stepsize)) :si.smoo
 with {
   index = 1;
-  default = -28;
+  default = -4.2;
   minX = -42;
   maxX = 42;
   stepsize = 0.1;
@@ -494,11 +483,11 @@ with {
 
 autoMakeUp =
   mixerGroup(
-    checkbox("[4]auto makeup")):si.smoo;
+    checkbox("[4]auto makeup"));
 
 makeupKnob =
   mixerGroup(
-    hslider("[5]makeup [style:knob][unit:dB]", 10.7, -30, 30 , 0.1)):si.smoo;
+    hslider("[5]makeup [style:knob][unit:dB]", 11, -30, 30 , 0.1));
 
 dryWet =
   mixerGroup(
