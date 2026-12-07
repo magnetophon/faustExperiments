@@ -12,8 +12,6 @@ import("stdfaust.lib");
 // give derivative (actualy tracking error) an offset, so it always thinks we have some GR to do.
 // strength pre-post knob
 // use only pos error for att and neg for rel
-// make makeup db2linear (and others?) control rate
-// make oversamoling ondemand: when dryWet & saturatorMix are both >0
 // investigate clicks when changing oversample rate
 // investigate extremely high outputs of dynDrive when not oversampling
 // use a single smoo for both bypass and dryWet?
@@ -29,6 +27,11 @@ meter_hold = ma.SR/fps; // assume 15 FPS
 useHold = 1;
 USE_OVERSAMPLING = 1;
 maxOrder = 4;
+// 10ms:
+xFadeTime = 0.01; 
+// TODO: make power of 2 
+maxXfadeSamples = xFadeTime*192000;
+xFadeSamples = xFadeTime*ma.SR:min(maxXfadeSamples):int;
 
 process =
   oneEuroCompressor(si.bus(2));
@@ -65,11 +68,17 @@ with {
         // we can't just _@2 because then we are missing the lp
         // we also can't _@2:lp:lp
         // because the upsamples lp is different from the non upsampled one
-        upSample(upFactor,_@(upFactor))*(1-dryWet'));
+        ondemandHelper(1,upSample(upFactor,_@(upFactor)))*(1-dryWetSmoo'));
   saturators =
     ro.interleave(N,2)
-    : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*makeup),ba.db2linear)
+    : par(i, N, ondemandHelper(2,upSample(upFactor,saturator(upFactor))):(_* dryWetSmoo*makeup),ba.db2linear)
     : ro.interleave(2,N);
+  dryWetSmoo = dryWet:si.smoo;
+  ondemandHelper(n,C) = si.bus(n)<:(((doUpsampleHold, si.bus(n)):ondemand(C)),si.bus(n)):ba.selectxbus(n, 2, xFadeSamples, 1-doUpsample);
+  doUpsample = (saturatorMix>0) & (dryWet>0);
+  doUpsampleHold = doUpsample:ba.slidingMax(xFadeSamples, maxXfadeSamples);
+  // TODO: we should be able to derive thuis from doUpsample and doUpsampleHold:
+  noUpsampleHold = (1-doUpsample):ba.slidingMax(xFadeSamples, maxXfadeSamples);
 };
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
@@ -157,19 +166,22 @@ saturator(factor, x, GRdB) =
   saturatorMixer, GRdB@factor
 with {
   saturatorMixer =
+    // todo: use fast version for both of these, since they (mostly) cancel out
     ((((GRdB*dynDrive*-1+drive):ba.db2linear)*x)
      // The second order antialiasing functions introduce a one-sample delay in the path
      // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
-     : aa.softclipQuadratic2*saturatorMix*0.5
+     : aa.softclipQuadratic2*saturatorMixSmoo*0.5
        // so together with the @(factor-1), this equals 1 sample in the regular domain
      : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
     * (((GRdB*dynDrive) - drive)@factor :ba.db2linear)
-    + (x@factor)*(1-saturatorMix);
+    + (x@factor)*(1-saturatorMixSmoo);
   HSfreq = 20000;
   HSq = 0.343;
   // softclipQuadratic2 darkens the sound when not oversampled
   HSgain =
     9*(factor==1);
+  saturatorMixSmoo = saturatorMix:si.smoo;
+  
 };
 
 
@@ -177,6 +189,7 @@ with {
 
 upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
   upSampleRaw(0) = proc;
+  // upSampleRaw(1) = ondemandHelper((factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp)));
   upSampleRaw(1) = (factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp));
   SRraw = fconstant(int fSamplingFreq, <math.h>);
   lp = _<:select2(up,_,fi.lowpass6e(19000 * ma.SR / SRraw)):>_;  // 19 kHz at the inner rate 
@@ -458,7 +471,7 @@ with {
 saturatorMix =
   saturatorGroup(
     hslider("[%index] saturator mix [style:knob]",
-            default, minX, maxX, stepsize)) :si.smoo
+            default, minX, maxX, stepsize))
 with {
   index = 2;
   default = 1;
@@ -492,12 +505,11 @@ makeupKnob =
 dryWet =
   mixerGroup(
     hslider("[6]dry/wet [style:knob]", 1, 0, 1 , 0.001))
-  :si.smoo
-   * (1-bypass);
+  * (1-bypass);
 
 bypass =
   mixerGroup(
-    checkbox("[7]bypass")):si.smoo;
+    checkbox("[7]bypass"));
 
 outputMeter =
   outGroup(satMixGroup(metersGroup(
