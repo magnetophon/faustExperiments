@@ -29,9 +29,7 @@ USE_OVERSAMPLING = 1;
 maxOrder = 4;
 // 10ms:
 xFadeTime = 0.01; 
-// TODO: make power of 2 
-maxXfadeSamples = xFadeTime*192000;
-xFadeSamples = xFadeTime*ma.SR:min(maxXfadeSamples):int;
+xFadeSamples = xFadeTime*ma.SR;
 
 process =
   oneEuroCompressor(si.bus(2));
@@ -76,9 +74,12 @@ with {
   dryWetSmoo = dryWet:si.smoo;
   ondemandHelper(n,C) = si.bus(n)<:(((doUpsampleHold, si.bus(n)):ondemand(C)),si.bus(n)):ba.selectxbus(n, 2, xFadeSamples, 1-doUpsample);
   doUpsample = (saturatorMix>0) & (dryWet>0);
-  doUpsampleHold = doUpsample:ba.slidingMax(xFadeSamples, maxXfadeSamples);
-  // TODO: we should be able to derive thuis from doUpsample and doUpsampleHold:
-  noUpsampleHold = (1-doUpsample):ba.slidingMax(xFadeSamples, maxXfadeSamples);
+  holding(doHold) = counter <= xFadeSamples
+  with {
+    counter = (+(1) : min(xFadeSamples+1) : *(doHold==0)) ~ _;
+  };
+  doUpsampleHold = holding(doUpsample);
+  noUpsampleHold = holding(1-doUpsample);
 };
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
@@ -189,7 +190,6 @@ with {
 
 upSample(factor,proc) = upSampleRaw(USE_OVERSAMPLING) with {
   upSampleRaw(0) = proc;
-  // upSampleRaw(1) = ondemandHelper((factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp)));
   upSampleRaw(1) = (factor, si.bus(Nin)) : upsampling(par(i, Nin, *(factor) : lp) : proc : par(i, Nout, lp));
   SRraw = fconstant(int fSamplingFreq, <math.h>);
   lp = _<:select2(up,_,fi.lowpass6e(19000 * ma.SR / SRraw)):>_;  // 19 kHz at the inner rate 
