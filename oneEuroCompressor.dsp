@@ -16,7 +16,6 @@ import("stdfaust.lib");
 // make makeup db2linear (and others?) control rate
 // make oversamoling ondemand: when dryWet & saturatorMix are both >0
 // investigate clicks when changing oversample rate
-// make smoother Nth order
 // investigate extremely high outputs of dynDrive when not oversampling
 // use a single smoo for both bypass and dryWet?
 
@@ -29,8 +28,10 @@ meter_hold = ma.SR/fps; // assume 15 FPS
 // use hold for meters, so we don't miss anything at low frame rate
 useHold = 1;
 USE_OVERSAMPLING = 1;
+maxOrder = 4;
 
-process = oneEuroCompressor(si.bus(2));
+process =
+  oneEuroCompressor(si.bus(2));
 
 oneEuroCompressor(ins) =
   ins<:
@@ -95,7 +96,10 @@ compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, at
     <: (busN,(ba.parallelMin(N) <: busN)) : ro.interleave(N,2) : par(i,N,(it.interpolate_linear(link)))
   : par(i, N,
         gcMeter
-        : oneEuroAttRel(attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer)*strength)
+        : oneEuroAttRelOrder(maxOrder,
+                             attFcMin, attBeta, attFcDer, attOrder,
+                             relFcMin, relBeta, relFcDer, relOrder)
+          *strength)
 with {
   N = outputs(ins);
   busN = si.bus(N);
@@ -113,7 +117,36 @@ with {
 };
 };
 
+oneEuroAttRelOrder(maxOrder,
+                   attFcMin, attBeta, attFcDer, attOrder,
+                   relFcMin, relBeta, relFcDer, relOrder) =
+  seq(i, maxOrder, loop(i)~_)
+with {
+  loop(i, prev, x) = coeff*prev + (1.0-coeff)*x
+  with {
+  // pick the parameter set by direction
+  isAtt  = x < prev;
+  order  = max(1, ba.if(isAtt, attOrder, relOrder));
+  fcMin  = ba.if(isAtt, attFcMin, relFcMin);
+  beta   = ba.if(isAtt, attBeta,  relBeta);
+  fcDer  = ba.if(isAtt, attFcDer, relFcDer);
 
+  // one euro: adaptive cutoff from the filtered derivative
+  derivative = (x - prev) * ma.SR;
+  derivFilt  = derivative : ema(fcDer);
+  fc         = ((fcMin + beta * abs(derivFilt)) * cutoffCorrection(order)):min(0.45*ma.SR);
+
+  // stages beyond `order` become pass-through (coeff = 0)
+  coeff = exp(-2*ma.PI*ma.T*fc) * (i < order);
+};
+
+  // per-stage cutoff scaling so the cascade's -3 dB point stays at fc
+  cutoffCorrection(order) = 1.0/sqrt(pow(2.0, 1.0/order) - 1.0);
+
+  // exact one-pole lowpass with cutoff in Hz
+  ema(fc, x) = x*(1-a) : + ~ *(a)
+  with { a = exp(-2*ma.PI*ma.T*fc); };
+};
 
 detector(sidechainHP,att,rel) =
   fi.highpass(1,sidechainHP)
@@ -340,10 +373,22 @@ with {
   index = 2;
   default = 42;
   minX = minCF;
-  maxX = 909;
+  maxX = 19000;
   stepsize =  0.001;
 };
 
+attOrder =
+  attGroup(paramsGroup(
+              hslider("[%index] att order[style:knob]", default, minX, maxX, stepsize)
+            )
+          )
+with {
+  index = 3;
+  default = 1;
+  minX = 1;
+  maxX = maxOrder;
+  stepsize =  1;
+};
 
 relFcMin =
   relGroup(paramsGroup(
@@ -382,6 +427,19 @@ with {
   minX = minCF;
   maxX = 42;
   stepsize =  0.001;
+};
+
+relOrder =
+  relGroup(paramsGroup(
+              hslider("[%index] rel order[style:knob]", default, minX, maxX, stepsize)
+            )
+          )
+with {
+  index = 3;
+  default = 1;
+  minX = 1;
+  maxX = maxOrder;
+  stepsize =  1;
 };
 
 drive =
