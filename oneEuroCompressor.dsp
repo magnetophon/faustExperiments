@@ -16,6 +16,9 @@ import("stdfaust.lib");
 // make makeup db2linear (and others?) control rate
 // make oversamoling ondemand: when dryWet & saturatorMix are both >0
 // investigate clicks when changing oversample rate
+// make smoother Nth order
+// investigate extremely high outputs of dynDrive when not oversampling
+// use the oversampled GR as the GR output?
 
 // just below what the knob displays, so it shows as 0
 minCF = 0.0004999;
@@ -38,27 +41,32 @@ oneEuroCompressor(ins) =
           compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins)
           : (par(i, N, GRmeter)<:(si.bus(N*2)))
         )
-    , si.bus(N)
-    )
-    : (par(i, N, ba.db2linear),ro.crossnn(N))
-    :(groupMult(N), si.bus(N))
+      , si.bus(N)
+      )
+      : (par(i, N, ba.db2linear),ro.crossnn(N))
+      :(groupMult(N), si.bus(N))
     )~si.bus(N)
-      : ro.interleave(N,2)
-      : par(i, N, upSample(upFactor,saturator(upFactor))* dryWet*ba.db2linear(makeup))
+  : ro.interleave(N,2)
+  : par(i, N, upSample(upFactor,saturator(upFactor)):(_* dryWet*ba.db2linear(makeup)),ba.db2linear)
+  : ro.interleave(2,N)
   )
-, (si.bus(N):par(i, N,
-                 // The second order antialiasing functions introduce a one-sample delay in the path
-                 // Another sample of latency for the limiter
-                 // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
-                 // we can't just _@2 because then we are missing the lp
-                 // we also can't _@2:lp:lp
-                 // because the upsamples lp is different from the non upsampled one
-                 upSample(upFactor,_@(upFactor))
-                 *(1-dryWet')))
-  : groupAdd(N)
-  : par(i, N, outputMeter)
+, (upsampledDelay:par(i, N, _*(1-dryWet')))
+  : (si.bus(N), ro.crossnn(N))
+  :(
+    groupAdd(N)
+    : par(i, N, outputMeter)
+  ),si.bus(N)
 with {
   N= outputs(ins);
+  upsampledDelay =
+    par(i, N,
+        // The second order antialiasing functions introduce a one-sample delay in the path
+        // Another sample of latency for the limiter
+        // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+        // we can't just _@2 because then we are missing the lp
+        // we also can't _@2:lp:lp
+        // because the upsamples lp is different from the non upsampled one
+        upSample(upFactor,_@(upFactor)));
 };
 
 delaycom(upFactor) =
@@ -121,15 +129,17 @@ gain_computer(strength,thresh,knee,level) =
 
 
 saturator(factor, x, GRdB) =
-  ((((GRdB*dynDrive*-1+drive):ba.db2linear)*x)
-   // The second order antialiasing functions introduce a one-sample delay in the path
-   // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
-   : aa.softclipQuadratic2*saturatorMix*0.5
-     // so together with the @(factor-1), this equals 1 sample in the regular domain
-   : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
-  * (((GRdB*dynDrive) - drive)@factor :ba.db2linear)
-  + (x@factor)*(1-saturatorMix)
+  saturatorMixer, GRdB@factor
 with {
+  saturatorMixer =
+    ((((GRdB*dynDrive*-1+drive):ba.db2linear)*x)
+     // The second order antialiasing functions introduce a one-sample delay in the path
+     // "factor" samples in the oversampled domain, corresponds to one sample in the regular domain
+     : aa.softclipQuadratic2*saturatorMix*0.5
+       // so together with the @(factor-1), this equals 1 sample in the regular domain
+     : fi.svf.bell(HSfreq,HSq,HSgain))@(factor-1)
+    * (((GRdB*dynDrive) - drive)@factor :ba.db2linear)
+    + (x@factor)*(1-saturatorMix);
   HSfreq = 20000;
   HSq = 0.343;
   // softclipQuadratic2 darkens the sound when not oversampled
