@@ -14,7 +14,6 @@ import("stdfaust.lib");
 // use only pos error for att and neg for rel
 // investigate clicks when changing oversample rate
 // investigate extremely high outputs of dynDrive when not oversampling
-// use a single smoo for both bypass and dryWet?
 // make atmos version
 
 // just below what the knob displays, so it shows as 0
@@ -66,20 +65,25 @@ with {
         // we can't just _@2 because then we are missing the lp
         // we also can't _@2:lp:lp
         // because the upsamples lp is different from the non upsampled one
-        ondemandHelper(1,upSample(upFactor,_@(upFactor)))*(1-dryWetSmoo'));
+        ondemandHelper(upSample(upFactor,_@(upFactor)))*(1-dryWetSmoo'));
   saturators =
     ro.interleave(N,2)
-    : par(i, N, ondemandHelper(2,upSample(upFactor,saturator(upFactor))):(_* dryWetSmoo*makeup),ba.db2linear)
+    : par(i, N, ondemandHelper(upSample(upFactor,saturator(upFactor))):(_* dryWetSmoo*makeup),ba.db2linear)
     : ro.interleave(2,N);
   dryWetSmoo = dryWet:si.smoo;
-  ondemandHelper(n,C) = si.bus(n)<:(((doUpsampleHold, si.bus(n)):ondemand(C)),si.bus(n)):ba.selectxbus(n, 2, xFadeSamples, 1-doUpsample);
-  doUpsample = (saturatorMix>0) & (dryWet>0);
-  holding(doHold) = counter <= xFadeSamples
+  ondemandHelper(C) =
+    si.bus(n) <: (((clk, si.bus(n)) : ondemand(C)), si.bus(n))
+    : (par(i,n,*(g)), par(i,n,*(1-g)))
+      :> si.bus(n)
   with {
-    counter = (+(1) : min(xFadeSamples+1) : *(doHold==0)) ~ _;
+    n = inputs(C);
+    doUpsample = (saturatorMix>0) & (dryWet>0);
+    // linear ramp 0..1 over exactly xFadeSamples samples, up or down
+    g = (+(select2(doUpsample, -inc, inc)) : max(0) : min(1)) ~ _;
+    inc = 1/max(1, xFadeSamples);
+    // the wet path runs for as long as it has any weight
+    clk = (doUpsample | (g > 0));
   };
-  doUpsampleHold = holding(doUpsample);
-  noUpsampleHold = holding(1-doUpsample);
 };
 
 compression_gain_db(thresh,FB,detectorAtt,detectorRel,knee,sidechainHP, link, attFcMin, attBeta, attFcDer, relFcMin, relBeta, relFcDer, gcMeter,ins) =
