@@ -42,10 +42,15 @@ import("stdfaust.lib");
 //
 channelLink = case {
                 (1, link, plusC, plusLFE) => _;
+                // 3.0: first half links L/R, second half links C in too (plusC is ignored)
+                (3, link, plusC, plusLFE) =>
+                stage1(3, min(link, 1), 0)
+                : stage2(3, max(link-1, 0), 1, plusLFE);
                 // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
                 (7, link, plusC, plusLFE) =>
                 from61
-                : core(7, link, plusC, plusLFE)
+                // in 6.1, the only channel in the all group is the LFE, so it's always included there
+                : core(7, link, plusC, 1)
                 : to61;
                 (N, link, plusC, plusLFE) =>
                 core(N, link, plusC, plusLFE);
@@ -70,6 +75,7 @@ stage1 = case {
            (N, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
          };
 
+
 // independent L/R pairs; M must be even
 pairs(M, s) = par(i, M/2, minAll(2, s));
 lerp = it.interpolate_linear;
@@ -85,32 +91,37 @@ minAll(N,s) =
   : par(i, N, it.interpolate_linear(s));
 
 // L R C: with plusC the group is {L,R,C}, otherwise C passes through
-front3(s, plusC, l, r, c) = lerp(s, l, m), lerp(s, r, m), lerp(s*plusC, c, m)
+front3(s, plusC, l, r, c) = lerp(s, l, mLR), lerp(s, r, mLR), lerp(s*plusC, c, mC)
 with {
-  lr = min(l, r);
-  m = select2(checkbox("m2"),m1,m3);
-  m1 = lr + plusC * (min(lr, c) - lr);
-  // both work for non integer plusC, but this is more readable, imho
-  m2 = min(lr, lerp(plusC, 1,  c));
-  m3 = min(lr, lerp(plusC, lr, c));
+  lr  = min(l, r);
+  mC  = min(lr, c);          // full group minimum
+  mLR = lerp(plusC, lr, mC); // L/R are dragged down by C only as far as plusC allows
 };
+
+// second half of the range: interpolate to the min of all included channels
 // second half of the range: interpolate to the min of all included channels
 stage2(N, a, plusC, plusLFE) =
   si.bus(N) <: si.bus(N), (masked : ba.parallelMin(N) <: si.bus(N))
                           : ro.interleave(N, 2)
-                          : par(i, N, lerp(a * included(i)))
+                          : par(i, N, toMin(a * included(i)))
 with {
-  // is channel i part of the all-link?
+  // How much channel i takes part in the all-link, 0..1.
   // internal order: L R C LFE Ls Rs ..., and for 6.1 Cs (index 6) follows C
   included(i) = 1 - (1-plusC)   * ((i == 2) + (N == 7)*(i == 6))
                 - (1-plusLFE) * (i == 3);
-  // excluded channels are replaced by 1, so they can't influence the min
+
+  // The weight shapes what the *other* channels see: a partly included
+  // channel only partly pulls the group minimum down (excluded: replaced by 1).
   masked = par(i, N, lerp(included(i), 1));
+
+  // The channel's own target is the group minimum with itself fully counted,
+  // so the weight only sets how far it moves (amt), and isn't applied twice.
+  toMin(amt, x, m) = lerp(amt, x, min(m, x));
 };
 
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 3;
+N = 4;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
@@ -118,7 +129,6 @@ process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
 with {
   link(1)    = 0;
   link(2)    = hslider("link [style:knob]", 0, 0, 1, 0.001);
-  link(3)    = link(2);
   link(N)    = hslider("link [style:knob]", 0, 0, 2, 0.001);
   // plusC   = checkbox("C");
   plusC   = hslider("plus C", 0, 0, 1, 0.001);
