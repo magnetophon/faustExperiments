@@ -5,11 +5,14 @@ declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
+// compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
+sixOne = 0;
 
 // TODO: smoo
 // do we need a different routing for 2.1?
 // support odd number of channels other than 3 and 7?
 // support different variations for the smae channel count: for example 3.1 vs 4.0
+// https://professional.dolby.com/siteassets/content-creation/dolby-atmos/dolby_atmos_renderer_guide.pdf#page=239
 // The following bed channel configurations are supported by the internal Renderer for Dolby Atmos plug-in and the external Dolby Atmos Renderer:
 // 2.0, 3.0, 5.0, 5.1, 7.0, 7.1, 7.0.2, and 7.1.2
 
@@ -23,7 +26,8 @@ import("stdfaust.lib");
 //   3.1   L R C LFE
 //   5.0   L R C Ls Rs
 //   5.1   L R C LFE Ls Rs
-//   6.1   L C R Ls Cs Rs LFE (N == 7; Ls Rs Cs link like a second L R C group)
+//   6.1   L C R Ls Cs Rs LFE (N == 7, sixOne = 1; Ls Rs Cs link like a second L R C group)
+//   7.0   L R C Ls Rs Lrs Rrs (N == 7, sixOne = 0)
 //   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
 //         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
 //   (2.1 has the LFE in a different spot: not supported yet)
@@ -55,19 +59,16 @@ channelLink = case {
                 // 5.0 (L R C Ls Rs): no LFE, so index 3 is Ls and is always in the all group
                 (5, link, plusC, plusLFE) =>
                 core(5, link, plusC, 1);
-                // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
+                // 7 channels: 6.1 or 7.0, chosen at compile time by sixOne
                 (7, link, plusC, plusLFE) =>
-                from61
-                // in 6.1, the only channel in the all group is the LFE, so it's always included there
-                : core(7, link, plusC, 1)
-                : to61;
+                seven(sixOne, link, plusC, plusLFE);
                 (N, link, plusC, plusLFE) =>
                 core(N, link, plusC, plusLFE);
               };
 
 core(N, link, plusC, plusLFE) =
   stage1(N, s, plusC)
-  : stage2(N, a, plusC, plusLFE)
+  : stage2(N, a, plusC, plusLFE, N == 7)
 with {
   s = min(link, 1);
   a = max(link-1, 0);
@@ -109,16 +110,14 @@ with {
 };
 
 // second half of the range: interpolate to the min of all included channels
-// second half of the range: interpolate to the min of all included channels
-stage2(N, a, plusC, plusLFE) =
+stage2(N, a, plusC, plusLFE, hasCs) =
   si.bus(N) <: si.bus(N), (masked : ba.parallelMin(N) <: si.bus(N))
                           : ro.interleave(N, 2)
                           : par(i, N, toMin(a * included(i)))
-with {
+  with {
   // How much channel i takes part in the all-link, 0..1.
   // internal order: L R C LFE Ls Rs ..., and for 6.1 Cs (index 6) follows C
-  included(i) = 1 -
-                (1-plusC)   * ((i == 2) + (N == 7)*(i == 6))
+  included(i) = 1 - (1-plusC)   * ((i == 2) + hasCs*(i == 6))
                 - (1-plusLFE) * (i == 3);
 
   // The weight shapes what the *other* channels see: a partly included
@@ -130,9 +129,24 @@ with {
   toMin(amt, x, m) = lerp(amt, x, min(m, x));
 };
 
+seven(1, link, plusC, plusLFE) =
+  // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
+  from61
+  // in 6.1, the only channel in the all group is the LFE, so it's always included there
+  : core(7, link, plusC, 1)
+  : to61;
+
+// 7.0 (L R C Ls Rs Lrs Rrs): no LFE and no Cs. Index 3 is Ls, so it's always in the all group.
+seven(0, link, plusC, plusLFE) =
+  (front3(s, plusC), pairs(4, s))
+  : stage2(7, a, plusC, 1, 0)
+with {
+  s = min(link, 1);
+  a = max(link-1, 0);
+};
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 5;
+N = 7;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
