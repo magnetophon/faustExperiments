@@ -75,7 +75,7 @@ pairs(M, s) = par(i, M/2, minAll(2, s));
 channelLink = case {
                 (1, link, plusC, plusLFE) => _;
                 (N, link, plusC, plusLFE) =>
-                istage1(N, s, plusC)
+                stage1(N, s, plusC)
                 : stage2(N, a, plusC, plusLFE)
                 with {
                   s = min(link, 1);
@@ -84,12 +84,6 @@ channelLink = case {
               };
 
 // first half of the range: independent stereo pairs
-istage1 = case {
-            (2, s, plusC) => minAll(2,s);
-            (3, s, plusC) => front3(s, plusC);
-            (4, s, plusC) => front3(s, plusC), _;
-            (N, s, plusC) => front3(s, plusC), _, minAll(N-4,s);
-         };
 stage1 = case {
            (2, s, plusC) => minAll(2, s);
            (3, s, plusC) => front3(s, plusC);
@@ -132,15 +126,9 @@ stage2(N, a, plusC, plusLFE) =
                           : par(i, N, lerp(a * inc(i)))
 with {
   // is channel i part of the all-link? (index 2 is C, index 3 is LFE)
-  iiinc(i) = 1 - (i == 2)*(1-plusC) - (i == 3)*(1-plusLFE):min(1):max(0);
-  iinc(i) = 1 - (i == 2)*(1-plusC)
-            - (i == 3)*(1-plusLFE)
-            - (N == 7 & i == 6)*(1-plusC)
-            : min(1) : max(0);
-
   inc(i) = 1 - (i == 2)*(1-plusC)
            - (i == 3)*(1-plusLFE)
-           - (N == 7 & i == 6)*(1-plusC)
+           - (N == 7)*(i == 6)*(1-plusC)
            : min(1) : max(0);
   // excluded channels are replaced by L, which is always included,
   // so they can't influence the min
