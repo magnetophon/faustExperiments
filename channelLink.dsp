@@ -7,7 +7,6 @@ import("stdfaust.lib");
 
 
 // TODO: smoo
-// make 2.1 and 3.0 link 1 till 2, with 0-1 linking lr, and 1->2 linking the center or sub
 // do we need a different routing for 2.1?
 // support odd number of channels other than 3 and 7?
 
@@ -46,6 +45,9 @@ channelLink = case {
                 (3, link, plusC, plusLFE) =>
                 stage1(3, min(link, 1), 0)
                 : stage2(3, max(link-1, 0), 1, plusLFE);
+                // in 3.1, the only channel in the all group is the LFE, so it's always included there
+                (4, link, plusC, plusLFE) =>
+                core(4, link, plusC, 1);
                 // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
                 (7, link, plusC, plusLFE) =>
                 from61
