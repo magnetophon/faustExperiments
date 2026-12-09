@@ -14,7 +14,12 @@ import("stdfaust.lib");
 // use only pos error for att and neg for rel
 // investigate clicks when changing oversample rate
 // investigate extremely high outputs of dynDrive when not oversampling
-// make atmos version
+// make atmos version;
+// https://help.apple.com/logicpro/mac/10.2.1/en.lproj/lgcp31f97343.html
+// https://steinberg.help/cubase_nuendo_plugin_reference/v10/en/_shared/topics/plug_ref/anymix_pro/anymix_pro_channel_order_r.html
+// https://professionalsupport.dolby.com/s/article/Why-should-I-mix-with-dynamic-objects-when-I-can-use-7-1-4-or-9-1-6-tracks?language=en_US
+// make multimic version: https://www.dpamicrophones.com/mic-university/audio-production/immersiveobject-based-audio-recording-techniques/
+// channel link visualisation: https://claude.ai/share/e9aec754-201d-45c4-ba01-fe4dea67b2e5
 
 // just below what the knob displays, so it shows as 0
 minCF = 0.0004999;
@@ -55,7 +60,7 @@ oneEuroCompressor(ins) =
     : par(i, N, outputMeter)
   ),busN
 with {
-  N= outputs(ins);
+  N = outputs(ins);
   busN = si.bus(N);
   dry =
     par(i, N,
