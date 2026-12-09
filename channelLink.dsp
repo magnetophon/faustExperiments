@@ -9,6 +9,9 @@ import("stdfaust.lib");
 // TODO: smoo
 // do we need a different routing for 2.1?
 // support odd number of channels other than 3 and 7?
+// support different variations for the smae channel count: for example 3.1 vs 4.0
+// The following bed channel configurations are supported by the internal Renderer for Dolby Atmos plug-in and the external Dolby Atmos Renderer:
+// 2.0, 3.0, 5.0, 5.1, 7.0, 7.1, 7.0.2, and 7.1.2
 
 // Surround channel linking.
 //
@@ -18,6 +21,7 @@ import("stdfaust.lib");
 //   2.0   L R
 //   3.0   L R C
 //   3.1   L R C LFE
+//   5.0   L R C Ls Rs
 //   5.1   L R C LFE Ls Rs
 //   6.1   L C R Ls Cs Rs LFE (N == 7; Ls Rs Cs link like a second L R C group)
 //   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
@@ -48,6 +52,9 @@ channelLink = case {
                 // in 3.1, the only channel in the all group is the LFE, so it's always included there
                 (4, link, plusC, plusLFE) =>
                 core(4, link, plusC, 1);
+                // 5.0 (L R C Ls Rs): no LFE, so index 3 is Ls and is always in the all group
+                (5, link, plusC, plusLFE) =>
+                core(5, link, plusC, 1);
                 // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
                 (7, link, plusC, plusLFE) =>
                 from61
@@ -71,6 +78,7 @@ stage1 = case {
            (2, s, plusC) => minAll(2, s);
            (3, s, plusC) => front3(s, plusC);
            (4, s, plusC) => front3(s, plusC), _;
+           (5, s, plusC) => front3(s, plusC), minAll(2, s);
            (6, s, plusC) => front3(s, plusC), _, minAll(2, s);
            // 6.1, already in the internal order L R C LFE Ls Rs Cs
            (7, s, plusC) => front3(s, plusC), _, front3(s, plusC);
@@ -109,7 +117,8 @@ stage2(N, a, plusC, plusLFE) =
 with {
   // How much channel i takes part in the all-link, 0..1.
   // internal order: L R C LFE Ls Rs ..., and for 6.1 Cs (index 6) follows C
-  included(i) = 1 - (1-plusC)   * ((i == 2) + (N == 7)*(i == 6))
+  included(i) = 1 -
+                (1-plusC)   * ((i == 2) + (N == 7)*(i == 6))
                 - (1-plusLFE) * (i == 3);
 
   // The weight shapes what the *other* channels see: a partly included
@@ -123,7 +132,7 @@ with {
 
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 4;
+N = 5;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
