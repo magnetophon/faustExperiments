@@ -7,6 +7,9 @@ import("stdfaust.lib");
 
 
 // TODO: smoo
+// make 2.1 and 3.0 link 1 till 2, with 0-1 linking lr, and 1->2 linking the center or sub
+// do we need a different routing for 2.1?
+// support odd number of channels other than 3 and 7?
 
 // Surround channel linking.
 //
@@ -16,8 +19,10 @@ import("stdfaust.lib");
 //   2.0   L R
 //   3.0   L R C
 //   3.1   L R C LFE
-//   5.1+  L R C LFE Ls Rs, followed by any number of L/R pairs
-//         (Lrs Rrs, Lw Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
+//   5.1   L R C LFE Ls Rs
+//   6.1   L C R Ls Cs Rs LFE (N == 7; Ls Rs Cs link like a second L R C group)
+//   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
+//         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
 //   (2.1 has the LFE in a different spot: not supported yet)
 //
 // link goes from 0 to 2:
@@ -32,18 +37,18 @@ import("stdfaust.lib");
 //           an excluded channel stays fully independent.
 // plusC, plusLFE: 0 or 1.
 //
-// For N == 2 the second half of the range has no effect,
+// For N == 2 or 3 the second half of the range has no effect,
 // since the stereo link is then already an all-link.
 //
-//
-// what's needed:
-// min of lr, lcr
-uchannelLink = case {
-                 (1, link, plusC, plusLFE) => _;
-                 // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
-                 (7, link, plusC, plusLFE) =>
-                 from61 : core(7, link, plusC, plusLFE) : to61;
-                 (N, link, plusC, plusLFE) => core(N, link, plusC, plusLFE);
+channelLink = case {
+                (1, link, plusC, plusLFE) => _;
+                // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
+                (7, link, plusC, plusLFE) =>
+                from61
+                : core(7, link, plusC, plusLFE)
+                : to61;
+                (N, link, plusC, plusLFE) =>
+                core(N, link, plusC, plusLFE);
               };
 
 core(N, link, plusC, plusLFE) =
@@ -54,91 +59,58 @@ with {
   a = max(link-1, 0);
 };
 
-// route(ins, outs, (in, out), ...), 1-based
-from61 = route(7, 7, (1,1), (3,2), (2,3), (7,4), (4,5), (6,6), (5,7));
-to61   = route(7, 7, (1,1), (2,3), (3,2), (4,7), (5,4), (6,6), (7,5));
-
-ustage1 = case {
-            (2, s, plusC) => minAll(2, s);
-            (3, s, plusC) => front3(s, plusC);
-            (4, s, plusC) => front3(s, plusC), _;
-            (6, s, plusC) => front3(s, plusC), _, minAll(2, s);
-            // 6.1 (canonical order): Cs joins Ls/Rs when plusC is on
-            (7, s, plusC) => front3(s, plusC), _, front3(s, plusC);
-            // 7.1 and up: whole L/R pairs after the LFE
-            (N, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
-         };
-
-// independent L/R pairs; M must be even
-pairs(M, s) = par(i, M/2, minAll(2, s));
-
-channelLink = case {
-                (1, link, plusC, plusLFE) => _;
-                (N, link, plusC, plusLFE) =>
-                stage1(N, s, plusC)
-                : stage2(N, a, plusC, plusLFE)
-                with {
-                  s = min(link, 1);
-                  a = max(link-1, 0);
-                };
-              };
-
 // first half of the range: independent stereo pairs
 stage1 = case {
            (2, s, plusC) => minAll(2, s);
            (3, s, plusC) => front3(s, plusC);
            (4, s, plusC) => front3(s, plusC), _;
            (6, s, plusC) => front3(s, plusC), _, minAll(2, s);
-           // 6.1: Cs joins Ls/Rs when plusC is on
+           // 6.1, already in the internal order L R C LFE Ls Rs Cs
            (7, s, plusC) => front3(s, plusC), _, front3(s, plusC);
-           // 7.1 and up: whole L/R pairs after the LFE
            (N, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
          };
 
-
-// the dry value x moves towards the target m by an amount t
+// independent L/R pairs; M must be even
+pairs(M, s) = par(i, M/2, minAll(2, s));
 lerp = it.interpolate_linear;
+
+// in:  L C R Ls Cs Rs LFE
+// out: L R C LFE Ls Rs Cs
+from61 = route(7, 7, (1,1), (3,2), (2,3), (7,4), (4,5), (6,6), (5,7));
+to61   = route(7, 7, (1,1), (2,3), (3,2), (4,7), (5,4), (6,6), (7,5));
 
 minAll(N,s) =
   si.bus(N) <: (si.bus(N), (ba.parallelMin(N) <: si.bus(N)))
   : ro.interleave(N, 2)
   : par(i, N, it.interpolate_linear(s));
 
-// TODO: remove
-stereoPair(s, l, r) = lerp(s, l, m), lerp(s, r, m)
-with {
-  m = min(l, r);
-};
-
 // L R C: with plusC the group is {L,R,C}, otherwise C passes through
 front3(s, plusC, l, r, c) = lerp(s, l, m), lerp(s, r, m), lerp(s*plusC, c, m)
 with {
   lr = min(l, r);
-  // m = lr + plusC * (min(lr, c) - lr);
+  m = select2(checkbox("m2"),m1,m3);
+  m1 = lr + plusC * (min(lr, c) - lr);
   // both work for non integer plusC, but this is more readable, imho
-  m = min(lr, lerp(plusC, 1, c));
+  m2 = min(lr, lerp(plusC, 1,  c));
+  m3 = min(lr, lerp(plusC, lr, c));
 };
-
 // second half of the range: interpolate to the min of all included channels
 stage2(N, a, plusC, plusLFE) =
   si.bus(N) <: si.bus(N), (masked : ba.parallelMin(N) <: si.bus(N))
                           : ro.interleave(N, 2)
-                          : par(i, N, lerp(a * inc(i)))
+                          : par(i, N, lerp(a * included(i)))
 with {
-  // is channel i part of the all-link? (index 2 is C, index 3 is LFE)
-  inc(i) = 1 - (i == 2)*(1-plusC)
-           - (i == 3)*(1-plusLFE)
-           - (N == 7)*(i == 6)*(1-plusC)
-           : min(1) : max(0);
-  // excluded channels are replaced by L, which is always included,
-  // so they can't influence the min
-  masked = si.bus(N) <: par(i, N, (si.bus(N) <: ba.selector(0, N), ba.selector(i, N)) : lerp(inc(i)));
+  // is channel i part of the all-link?
+  // internal order: L R C LFE Ls Rs ..., and for 6.1 Cs (index 6) follows C
+  included(i) = 1 - (1-plusC)   * ((i == 2) + (N == 7)*(i == 6))
+                - (1-plusLFE) * (i == 3);
+  // excluded channels are replaced by 1, so they can't influence the min
+  masked = par(i, N, lerp(included(i), 1));
 };
 
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-// Change N to any of: 2, 3, 4, 6, 8, 10, 12, 14, 16.
-N = 7;
+N = 3;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
@@ -148,6 +120,7 @@ with {
   link(2)    = hslider("link [style:knob]", 0, 0, 1, 0.001);
   link(3)    = link(2);
   link(N)    = hslider("link [style:knob]", 0, 0, 2, 0.001);
-  plusC   = checkbox("C");
+  // plusC   = checkbox("C");
+  plusC   = hslider("plus C", 0, 0, 1, 0.001);
   plusLFE = checkbox("LFE");
 };
