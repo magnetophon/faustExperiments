@@ -6,7 +6,7 @@ declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
-sevenHasLFE = 0;
+sevenHasLFE = 1;
 
 // TODO: smoo
 // do we need a different routing for 2.1?
@@ -27,7 +27,7 @@ sevenHasLFE = 0;
 //   5.1   L R C LFE Ls Rs
 //   6.1   L C R Ls Cs Rs LFE (N == 7, sevenHasLFE = 1; Ls Rs Cs link like a second L R C group)
 //   7.0   L R C Ls Rs Lrs Rrs (N == 7, sevenHasLFE = 0; also 5.0.2: L R C Ls Rs Ltm Rtm)
-//   N.0.2 any odd N: L R C, then any number of L/R pairs, no LFE
+//   N.0.2 or N.0.4 any odd N: L R C, then any number of L/R pairs, no LFE
 //   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
 //         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
 //   (2.1 has the LFE in a different spot: not supported yet)
@@ -107,7 +107,7 @@ to61   = route(7, 7, (1,1), (2,3), (3,2), (4,7), (5,4), (6,6), (7,5));
 minAll(N,s) =
   si.bus(N) <: (si.bus(N), (ba.parallelMin(N) <: si.bus(N)))
   : ro.interleave(N, 2)
-  : par(i, N, it.interpolate_linear(s));
+  : par(i, N, lerp(s));
 
 // L R C: with plusC the group is {L,R,C}, otherwise C passes through
 front3(s, plusC, l, r, c) = lerp(s, l, mLR), lerp(s, r, mLR), lerp(s*plusC, c, mC)
@@ -140,15 +140,14 @@ stage2(N, a, plusC, plusLFE, hasCs) =
 seven(1, link, plusC, plusLFE) =
   // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
   from61
-  // in 6.1, the only channel in the all group is the LFE, so it's always included there
-  : core(7, link, plusC, 1)
+  : core(7, link, plusC, plusLFE)
   : to61;
 
 // 7.0 (L R C Ls Rs Lrs Rrs): no LFE and no Cs. Index 3 is Ls, so it's always in the all group.
 seven(0, link, plusC, plusLFE) = noLfe(7, link, plusC);
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 9;
+N = 7;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
