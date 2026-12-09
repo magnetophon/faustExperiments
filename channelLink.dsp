@@ -6,12 +6,11 @@ declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
-sixOne = 0;
+sevenHasLFE = 0;
 
 // TODO: smoo
 // do we need a different routing for 2.1?
-// support odd number of channels other than 3 and 7?
-// support different variations for the smae channel count: for example 3.1 vs 4.0
+// support different variations for the same channel count: for example 3.1 vs 4.0
 // https://professional.dolby.com/siteassets/content-creation/dolby-atmos/dolby_atmos_renderer_guide.pdf#page=239
 // The following bed channel configurations are supported by the internal Renderer for Dolby Atmos plug-in and the external Dolby Atmos Renderer:
 // 2.0, 3.0, 5.0, 5.1, 7.0, 7.1, 7.0.2, and 7.1.2
@@ -24,10 +23,11 @@ sixOne = 0;
 //   2.0   L R
 //   3.0   L R C
 //   3.1   L R C LFE
-//   5.0   L R C Ls Rs
+//   5.0   L R C Ls Rs  (also 3.0.2: L R C Ltm Rtm)
 //   5.1   L R C LFE Ls Rs
-//   6.1   L C R Ls Cs Rs LFE (N == 7, sixOne = 1; Ls Rs Cs link like a second L R C group)
-//   7.0   L R C Ls Rs Lrs Rrs (N == 7, sixOne = 0)
+//   6.1   L C R Ls Cs Rs LFE (N == 7, sevenHasLFE = 1; Ls Rs Cs link like a second L R C group)
+//   7.0   L R C Ls Rs Lrs Rrs (N == 7, sevenHasLFE = 0; also 5.0.2: L R C Ls Rs Ltm Rtm)
+//   N.0.2 any odd N: L R C, then any number of L/R pairs, no LFE
 //   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
 //         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
 //   (2.1 has the LFE in a different spot: not supported yet)
@@ -52,19 +52,27 @@ channelLink = case {
                 // 3.0: first half links L/R, second half links C in too (plusC is ignored)
                 (3, link, plusC, plusLFE) =>
                 stage1(3, min(link, 1), 0)
-                : stage2(3, max(link-1, 0), 1, plusLFE);
-                // in 3.1, the only channel in the all group is the LFE, so it's always included there
-                (4, link, plusC, plusLFE) =>
-                core(4, link, plusC, 1);
-                // 5.0 (L R C Ls Rs): no LFE, so index 3 is Ls and is always in the all group
-                (5, link, plusC, plusLFE) =>
-                core(5, link, plusC, 1);
-                // 7 channels: 6.1 or 7.0, chosen at compile time by sixOne
+                : stage2(3, max(link-1, 0), 1, plusLFE, 0);
+                // 7 channels: 6.1 or 7.0 (= 5.0.2), chosen at compile time by sevenHasLFE
                 (7, link, plusC, plusLFE) =>
-                seven(sixOne, link, plusC, plusLFE);
+                seven(sevenHasLFE, link, plusC, plusLFE);
+                // even N: has an LFE (x.1, x.1.2). odd N: no LFE (x.0, x.0.2)
                 (N, link, plusC, plusLFE) =>
-                core(N, link, plusC, plusLFE);
+                generic(N % 2, N, link, plusC, plusLFE);
               };
+
+generic(0, N, link, plusC, plusLFE) = core(N, link, plusC, plusLFE);
+generic(1, N, link, plusC, plusLFE) = noLfe(N, link, plusC);
+
+// L R C followed by independent L/R pairs. No LFE, and no Cs.
+// Index 3 is a surround channel here, so it is always in the all group.
+noLfe(N, link, plusC) =
+  (front3(s, plusC), pairs(N-3, s))
+  : stage2(N, a, plusC, 1, 0)
+with {
+  s = min(link, 1);
+  a = max(link-1, 0);
+};
 
 core(N, link, plusC, plusLFE) =
   stage1(N, s, plusC)
@@ -79,10 +87,10 @@ stage1 = case {
            (2, s, plusC) => minAll(2, s);
            (3, s, plusC) => front3(s, plusC);
            (4, s, plusC) => front3(s, plusC), _;
-           (5, s, plusC) => front3(s, plusC), minAll(2, s);
            (6, s, plusC) => front3(s, plusC), _, minAll(2, s);
            // 6.1, already in the internal order L R C LFE Ls Rs Cs
            (7, s, plusC) => front3(s, plusC), _, front3(s, plusC);
+           // even N >= 8: L R C LFE, then pairs
            (N, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
          };
 
@@ -137,16 +145,10 @@ seven(1, link, plusC, plusLFE) =
   : to61;
 
 // 7.0 (L R C Ls Rs Lrs Rrs): no LFE and no Cs. Index 3 is Ls, so it's always in the all group.
-seven(0, link, plusC, plusLFE) =
-  (front3(s, plusC), pairs(4, s))
-  : stage2(7, a, plusC, 1, 0)
-with {
-  s = min(link, 1);
-  a = max(link-1, 0);
-};
+seven(0, link, plusC, plusLFE) = noLfe(7, link, plusC);
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 7;
+N = 9;
 
 process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
           : channelLink(N, link(N), plusC, plusLFE)
