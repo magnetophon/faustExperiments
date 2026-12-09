@@ -149,14 +149,15 @@ seven(0, link, plusC, plusLFE) = noLfe(7, link, plusC);
 // The input sliders stand in for the per-channel gain signals.
 N = 7;
 
-process = par(i, N, hslider("[%i]in %i", 1, 0, 1, 0.001))
-          : channelLink(N, link(N), plusC, plusLFE)
-          : par(i, N, hbargraph("%i", 0, 1))
+process = hgroup("[1]inputs",  par(i, N, hslider("[%i]in %i[style:knob]", (i+.5)/N, 0, 1, 0.001)))
+          :hgroup("[2]linker",  channelLink(N, link(N), plusC, plusLFE)) 
+          : hgroup("[0]outputs",  par(i, N, vbargraph("%i", 0, 1)))
 with {
   link(1)    = 0;
   link(2)    = hslider("link [style:knob]", 0, 0, 1, 0.001);
   link(N)    = hslider("link [style:knob]", 0, 0, 2, 0.001);
   // plusC   = checkbox("C");
-  plusC   = hslider("plus C", 0, 0, 1, 0.001);
-  plusLFE = checkbox("LFE");
+  // plusLFE = checkbox("LFE");
+  plusC   = hslider("plus C[style:knob]", 0, 0, 1, 0.001);
+  plusLFE = hslider("plus LFE[style:knob]", 0, 0, 1, 0.001);
 };
