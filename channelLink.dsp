@@ -8,7 +8,7 @@ import("stdfaust.lib");
 // compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
 hasLFE = 1;
 
-// TODO: smoo
+// TODO: smoo (at first glance seems unneeded, cause the link goes before the AR smoother, but att can be 0)
 // do we need a different routing for 2.1?
 // support different variations for the same channel count: for example 3.1 vs 4.0
 // https://professional.dolby.com/siteassets/content-creation/dolby-atmos/dolby_atmos_renderer_guide.pdf#page=239
