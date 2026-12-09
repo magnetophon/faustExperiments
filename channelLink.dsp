@@ -6,7 +6,7 @@ declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
-sevenHasLFE = 1;
+hasLFE = 1;
 
 // TODO: smoo
 // do we need a different routing for 2.1?
@@ -25,8 +25,8 @@ sevenHasLFE = 1;
 //   3.1   L R C LFE
 //   5.0   L R C Ls Rs  (also 3.0.2: L R C Ltm Rtm)
 //   5.1   L R C LFE Ls Rs
-//   6.1   L C R Ls Cs Rs LFE (N == 7, sevenHasLFE = 1; Ls Rs Cs link like a second L R C group)
-//   7.0   L R C Ls Rs Lrs Rrs (N == 7, sevenHasLFE = 0; also 5.0.2: L R C Ls Rs Ltm Rtm)
+//   6.1   L C R Ls Cs Rs LFE (N == 7, hasLFE = 1; Ls Rs Cs link like a second L R C group)
+//   7.0   L R C Ls Rs Lrs Rrs (N == 7, hasLFE = 0; also 5.0.2: L R C Ls Rs Ltm Rtm)
 //   N.0.2 or N.0.4 any odd N: L R C, then any number of L/R pairs, no LFE
 //   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
 //         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
@@ -53,9 +53,9 @@ channelLink = case {
                 (3, link, plusC, plusLFE) =>
                 stage1(3, min(link, 1), 0)
                 : stage2(3, max(link-1, 0), 1, plusLFE, 0);
-                // 7 channels: 6.1 or 7.0 (= 5.0.2), chosen at compile time by sevenHasLFE
+                // 7 channels: 6.1 or 7.0 (= 5.0.2), chosen at compile time by hasLFE
                 (7, link, plusC, plusLFE) =>
-                seven(sevenHasLFE, link, plusC, plusLFE);
+                seven(hasLFE, link, plusC, plusLFE);
                 // even N: has an LFE (x.1, x.1.2). odd N: no LFE (x.0, x.0.2)
                 (N, link, plusC, plusLFE) =>
                 generic(N % 2, N, link, plusC, plusLFE);
