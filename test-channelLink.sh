@@ -259,12 +259,11 @@ EOF
 overall=0
 run_config() { # N hasLFE
 	local N="$1" lfe="$2" f="$work/t_${1}_${2}"
-	# drop the demo section (which is where hasLFE lives), then define our own
-	sed -E -e '/demo \/ test/,$d' -e '/^hasLFE[[:space:]]*=/d' "$dsp" >"$f.dsp"
+	# drop the demo section
+	sed -e '/demo \/ test/,$d' "$dsp" >"$f.dsp"
 	cat >>"$f.dsp" <<EOF
-hasLFE = $lfe;
 process = par(i, $N, _)
-  : channelLink($N, hslider("link",0,0,2,0.001), hslider("plusC",0,0,1,0.001), hslider("plusLFE",0,0,1,0.001));
+  : channelLink($N, $lfe, hslider("link",0,0,2,0.001), hslider("plusC",0,0,1,0.001), hslider("plusLFE",0,0,1,0.001));
 EOF
 	echo "== N=$N hasLFE=$lfe"
 	if ! faust -double -a "$work/arch.cpp" "$f.dsp" -o "$f.cpp" 2>"$f.err"; then

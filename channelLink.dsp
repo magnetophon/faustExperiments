@@ -1,5 +1,5 @@
 declare name "channelLink";
-declare version "0.2";
+declare version "0.3";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -14,7 +14,7 @@ import("stdfaust.lib");
 //
 // Works on N gain-like detector signals in 0..1 (deepest value wins, hence `min`).
 //
-// The layout follows from N and the compile-time switch hasLFE (x.0 = 0, x.1 = 1).
+// The layout follows from N and the compile-time parameter hasLFE (x.0 = 0, x.1 = 1).
 // With body = N - hasLFE:
 //   body odd:  L R C, [LFE], then any number of L/R pairs
 //   body even: L R,   [LFE], then any number of L/R pairs   (no C)
@@ -50,12 +50,14 @@ import("stdfaust.lib");
 // kept out of the first half and always linked in during the second half.
 // plusC and plusLFE are ignored.
 //
+// N and hasLFE are compile-time parameters.
+//
 channelLink = case {
-                (1, link, plusC, plusLFE) => _;
-                (N, link, plusC, plusLFE) => general(N, link, plusC, plusLFE);
+                (1, hasLFE, link, plusC, plusLFE) => _;
+                (N, hasLFE, link, plusC, plusLFE) => general(N, hasLFE, link, plusC, plusLFE);
               };
 
-general(N, link, plusC, plusLFE) =
+general(N, hasLFE, link, plusC, plusLFE) =
   toInternal(N, hasLFE)
   : stage1(N, hasC(N, hasLFE), hasLFE, s, pC1)
   : stage2(N, hasC(N, hasLFE), hasLFE, hasCs(N, hasLFE), a, pC2, pL2)
@@ -161,7 +163,7 @@ N = 2;
 hasLFE = 0;
 
 process = hgroup("[1]inputs",  par(i, N, hslider("[%i]in %i[style:knob]", (i+1)/(N+1), 0, 1, 0.001)))
-          :hgroup("[2]linker",  channelLink(N, link(N), plusC, plusLFE))
+          :hgroup("[2]linker",  channelLink(N, hasLFE, link(N), plusC, plusLFE))
           : hgroup("[0]outputs",  par(i, N, vbargraph("%i", 0, 1)))
 with {
   link(1)    = 0;
