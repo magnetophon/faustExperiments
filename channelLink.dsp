@@ -1,36 +1,38 @@
 declare name "channelLink";
-declare version "0.1";
+declare version "0.2";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
-// compile-time switch for N == 7: 1 = 6.1, 0 = 7.0
-hasLFE = 1;
-
 // TODO: smoo (at first glance seems unneeded, cause the link goes before the AR smoother, but att can be 0)
-// do we need a different routing for 2.1?
-// support different variations for the same channel count: for example 3.1 vs 4.0
 // https://professional.dolby.com/siteassets/content-creation/dolby-atmos/dolby_atmos_renderer_guide.pdf#page=239
 // The following bed channel configurations are supported by the internal Renderer for Dolby Atmos plug-in and the external Dolby Atmos Renderer:
 // 2.0, 3.0, 5.0, 5.1, 7.0, 7.1, 7.0.2, and 7.1.2
 
 // Surround channel linking.
 //
-// Works on N gain-like detector signals (deepest value wins, hence `min`),
-// in the channel order of the layouts below.
+// Works on N gain-like detector signals in 0..1 (deepest value wins, hence `min`).
 //
-//   2.0   L R
-//   3.0   L R C
-//   3.1   L R C LFE
-//   5.0   L R C Ls Rs  (also 3.0.2: L R C Ltm Rtm)
-//   5.1   L R C LFE Ls Rs
-//   6.1   L C R Ls Cs Rs LFE (N == 7, hasLFE = 1; Ls Rs Cs link like a second L R C group)
-//   7.0   L R C Ls Rs Lrs Rrs (N == 7, hasLFE = 0; also 5.0.2: L R C Ls Rs Ltm Rtm)
-//   N.0.2 or N.0.4 any odd N: L R C, then any number of L/R pairs, no LFE
-//   7.1+  L R C LFE Ls Rs Lrs Rrs, followed by any number of L/R pairs
-//         (Le Rw, Ltf Rtf, Ltm Rtm, Ltr Rtr, ...)
-//   (2.1 has the LFE in a different spot: not supported yet)
+// The layout follows from N and the compile-time switch hasLFE (x.0 = 0, x.1 = 1).
+// With body = N - hasLFE:
+//   body odd:  L R C, [LFE], then any number of L/R pairs
+//   body even: L R,   [LFE], then any number of L/R pairs   (no C)
+//   body == 6: the exception, a hexagon: L R C Ls Rs Cs, [LFE]
+//
+//   N  hasLFE = 0                      hasLFE = 1
+//   2  2.0   L R                       -
+//   3  3.0   L R C                     2.1  L R LFE
+//   4  4.0   L R Ls Rs                 3.1  L R C LFE
+//   5  5.0   L R C Ls Rs               4.1  L R LFE Ls Rs
+//   6  6.0   L C R Ls Cs Rs  (hex)     5.1  L R C LFE Ls Rs
+//   7  7.0   L R C Ls Rs Lrs Rrs       6.1  L C R Ls Cs Rs LFE  (hex)
+//   8  L R + 3 pairs                   7.1  L R C LFE Ls Rs Lrs Rrs
+//   9  7.0.2: L R C Ls Rs Lrs Rrs Ltm Rtm
+//   10 L R + 4 pairs                   7.1.2: L R C LFE Ls Rs Lrs Rrs Ltm Rtm
+//
+// The hexagon layouts come in as L C R Ls Cs Rs [LFE]. They are reordered to
+// L R C [LFE] Ls Rs Cs, so that Ls Rs Cs link like a second L R C group.
 //
 // link goes from 0 to 2:
 //   0 .. 1  "0% Stereo" .. "100% Stereo":
@@ -42,67 +44,78 @@ hasLFE = 1;
 //           all channels interpolate to the min of all channels.
 //           C takes part only with plusC, LFE only with plusLFE;
 //           an excluded channel stays fully independent.
-// plusC, plusLFE: 0 or 1.
+// plusC, plusLFE: 0 or 1 (anything in between gives a partial effect).
 //
-// For N == 2 or 3 the second half of the range has no effect,
-// since the stereo link is then already an all-link.
+// N == 3 (3.0 and 2.1): the third channel is the only one besides L R, so it is
+// kept out of the first half and always linked in during the second half.
+// plusC and plusLFE are ignored.
 //
 channelLink = case {
                 (1, link, plusC, plusLFE) => _;
-                // 3.0: first half links L/R, second half links C in too (plusC is ignored)
-                (3, link, plusC, plusLFE) =>
-                stage1(3, min(link, 1), 0)
-                : stage2(3, max(link-1, 0), 1, plusLFE, 0);
-                // 7 channels: 6.1 or 7.0 (= 5.0.2), chosen at compile time by hasLFE
-                (7, link, plusC, plusLFE) =>
-                seven(hasLFE, link, plusC, plusLFE);
-                // even N: has an LFE (x.1, x.1.2). odd N: no LFE (x.0, x.0.2)
-                (N, link, plusC, plusLFE) =>
-                generic(N % 2, N, link, plusC, plusLFE);
+                (N, link, plusC, plusLFE) => general(N, link, plusC, plusLFE);
               };
 
-generic(0, N, link, plusC, plusLFE) = core(N, link, plusC, plusLFE);
-generic(1, N, link, plusC, plusLFE) = noLfe(N, link, plusC);
-
-// L R C followed by independent L/R pairs. No LFE, and no Cs.
-// Index 3 is a surround channel here, so it is always in the all group.
-noLfe(N, link, plusC) =
-  (front3(s, plusC), pairs(N-3, s))
-  : stage2(N, a, plusC, 1, 0)
+general(N, link, plusC, plusLFE) =
+  toInternal(N, hasLFE)
+  : stage1(N, hasC(N, hasLFE), hasLFE, s, pC1)
+  : stage2(N, hasC(N, hasLFE), hasLFE, hasCs(N, hasLFE), a, pC2, pL2)
+  : fromInternal(N, hasLFE)
 with {
   s = min(link, 1);
   a = max(link-1, 0);
+
+  three = (N == 3);
+  pC1   = plusC * (1 - three);  // first half:  C is independent in 3.0
+  pC2   = max(plusC, three);    // second half: C (or the 2.1 LFE) always joins
+  pL2   = max(plusLFE, three);
 };
 
-core(N, link, plusC, plusLFE) =
-  stage1(N, s, plusC)
-  : stage2(N, a, plusC, plusLFE, N == 7)
-with {
-  s = min(link, 1);
-  a = max(link-1, 0);
-};
+//------------------------------- layout ---------------------------------------
+// Internal order: L R [C] [LFE] rear..., where rear is L/R pairs, or Ls Rs Cs for the hexagon.
+// These are all compile-time integers.
+hasCs(N, lfe) = (N - lfe == 6);
+hasC(N, lfe)  = max(hasCs(N, lfe), (N - lfe) % 2);
 
-// first half of the range: independent stereo pairs
-stage1 = case {
-           (2, s, plusC) => minAll(2, s);
-           (3, s, plusC) => front3(s, plusC);
-           (4, s, plusC) => front3(s, plusC), _;
-           (6, s, plusC) => front3(s, plusC), _, minAll(2, s);
-           // 6.1, already in the internal order L R C LFE Ls Rs Cs
-           (7, s, plusC) => front3(s, plusC), _, front3(s, plusC);
-           // even N >= 8: L R C LFE, then pairs
-           (N, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
-         };
-
-
-// independent L/R pairs; M must be even
-pairs(M, s) = par(i, M/2, minAll(2, s));
-lerp = it.interpolate_linear;
-
+// in:  L C R Ls Cs Rs
+// out: L R C Ls Rs Cs
+from60 = route(6, 6, (1,1), (3,2), (2,3), (4,4), (6,5), (5,6));
+to60   = route(6, 6, (1,1), (2,3), (3,2), (4,4), (5,6), (6,5));
 // in:  L C R Ls Cs Rs LFE
 // out: L R C LFE Ls Rs Cs
 from61 = route(7, 7, (1,1), (3,2), (2,3), (7,4), (4,5), (6,6), (5,7));
 to61   = route(7, 7, (1,1), (2,3), (3,2), (4,7), (5,4), (6,6), (7,5));
+
+toInternal = case {
+               (6, 0) => from60;
+               (7, 1) => from61;
+               (N, lfe) => si.bus(N);
+             };
+fromInternal = case {
+                 (6, 0) => to60;
+                 (7, 1) => to61;
+                 (N, lfe) => si.bus(N);
+               };
+
+//------------------------------- first half -----------------------------------
+// independent stereo groups
+// stage1(N, hasC, hasLFE, link01, plusC)
+stage1 = case {
+           // hexagon: Ls Rs Cs link like a second L R C group
+           (6, 1, 0, s, plusC) => front3(s, plusC), front3(s, plusC);                // 6.0
+           (7, 1, 1, s, plusC) => front3(s, plusC), _, front3(s, plusC);             // 6.1
+           // 2.0, 4.0, ...: L R, then pairs
+           (N, 0, 0, s, plusC) => pairs(N, s);
+           // 2.1, 4.1, ...: L R LFE, then pairs
+           (N, 0, 1, s, plusC) => minAll(2, s), _, pairs(N-3, s);
+           // 3.0, 5.0, ...: L R C, then pairs
+           (N, 1, 0, s, plusC) => front3(s, plusC), pairs(N-3, s);
+           // 3.1, 5.1, ...: L R C LFE, then pairs
+           (N, 1, 1, s, plusC) => front3(s, plusC), _, pairs(N-4, s);
+         };
+
+// independent L/R pairs; M must be even
+pairs(M, s) = par(i, M/2, minAll(2, s));
+lerp = it.interpolate_linear;
 
 minAll(N,s) =
   si.bus(N) <: (si.bus(N), (ba.parallelMin(N) <: si.bus(N)))
@@ -117,16 +130,19 @@ with {
   mLR = lerp(plusC, lr, mC); // L/R are dragged down by C only as far as plusC allows
 };
 
-// second half of the range: interpolate to the min of all included channels
-stage2(N, a, plusC, plusLFE, hasCs) =
+//------------------------------- second half ----------------------------------
+// interpolate to the min of all included channels
+stage2(N, hasC, lfe, hasCs, a, plusC, plusLFE) =
   si.bus(N) <: si.bus(N), (masked : ba.parallelMin(N) <: si.bus(N))
                           : ro.interleave(N, 2)
                           : par(i, N, toMin(a * included(i)))
-  with {
+with {
+  // Where the special channels sit in the internal order.
+  isC(i)   = hasC * (i == 2) + hasCs * (i == N-1);
+  isLFE(i) = lfe * (i == 2 + hasC);
+
   // How much channel i takes part in the all-link, 0..1.
-  // internal order: L R C LFE Ls Rs ..., and for 6.1 Cs (index 6) follows C
-  included(i) = 1 - (1-plusC)   * ((i == 2) + hasCs*(i == 6))
-                - (1-plusLFE) * (i == 3);
+  included(i) = 1 - (1-plusC) * isC(i) - (1-plusLFE) * isLFE(i);
 
   // The weight shapes what the *other* channels see: a partly included
   // channel only partly pulls the group minimum down (excluded: replaced by 1).
@@ -137,27 +153,20 @@ stage2(N, a, plusC, plusLFE, hasCs) =
   toMin(amt, x, m) = lerp(amt, x, min(m, x));
 };
 
-seven(1, link, plusC, plusLFE) =
-  // 6.1 comes in as L C R Ls Cs Rs LFE: reorder, link, reorder back
-  from61
-  : core(7, link, plusC, plusLFE)
-  : to61;
-
-// 7.0 (L R C Ls Rs Lrs Rrs): no LFE and no Cs. Index 3 is Ls, so it's always in the all group.
-seven(0, link, plusC, plusLFE) = noLfe(7, link, plusC);
 //------------------------- demo / test --------------------------------------
 // The input sliders stand in for the per-channel gain signals.
-N = 7;
+N = 2;
 
-process = hgroup("[1]inputs",  par(i, N, hslider("[%i]in %i[style:knob]", (i+.5)/N, 0, 1, 0.001)))
-          :hgroup("[2]linker",  channelLink(N, link(N), plusC, plusLFE)) 
+// compile-time switch: 1 = x.1, 0 = x.0
+hasLFE = 0;
+
+process = hgroup("[1]inputs",  par(i, N, hslider("[%i]in %i[style:knob]", (i+1)/(N+1), 0, 1, 0.001)))
+          :hgroup("[2]linker",  channelLink(N, link(N), plusC, plusLFE))
           : hgroup("[0]outputs",  par(i, N, vbargraph("%i", 0, 1)))
 with {
   link(1)    = 0;
   link(2)    = hslider("link [style:knob]", 0, 0, 1, 0.001);
   link(N)    = hslider("link [style:knob]", 0, 0, 2, 0.001);
-  // plusC   = checkbox("C");
-  // plusLFE = checkbox("LFE");
   plusC   = hslider("plus C[style:knob]", 0, 0, 1, 0.001);
   plusLFE = hslider("plus LFE[style:knob]", 0, 0, 1, 0.001);
 };

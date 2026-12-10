@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spec test for channelLink.dsp, N = 1..16 (and both 7-channel variants).
+# Spec test for channelLink.dsp, N = 1..16, each with hasLFE = 0 and 1.
 #
 # usage: ./test-channelLink.sh [path/to/channelLink.dsp] [maxN]
 # default: channelLink.dsp, maxN 16
@@ -49,23 +49,24 @@ struct Layout {
   std::vector<std::array<int,3>> triples;  // L R C(-like)
   std::vector<std::array<int,2>> pairs;    // L R
   int lfe = -1;
-  bool cAlwaysInAll = false;               // 3.0: C joins in the 2nd half regardless of plusC
+  bool cAlwaysInAll = false;    // 3.0: C joins in the 2nd half regardless of plusC
+  bool lfeAlwaysInAll = false;  // 2.1: same for LFE and plusLFE
 };
 
-static Layout makeLayout(int N, int sevenHasLFE) {
+static Layout makeLayout(int N, int hasLFE) {
   Layout L; L.N = N;
-  if (N == 1) {}
-  else if (N == 2) L.pairs = {{0,1}};
-  else if (N == 3) { L.triples = {{0,1,2}}; L.cAlwaysInAll = true; }
-  else if (N == 7 && sevenHasLFE) {        // L C R Ls Cs Rs LFE
-    L.triples = {{0,2,1},{3,5,4}}; L.lfe = 6;
-  } else if (N % 2 == 0) {                 // L R C LFE, pairs
-    L.triples = {{0,1,2}}; L.lfe = 3;
-    for (int i = 4; i + 1 < N; i += 2) L.pairs.push_back({i,i+1});
-  } else {                                 // L R C, pairs, no LFE
-    L.triples = {{0,1,2}};
-    for (int i = 3; i + 1 < N; i += 2) L.pairs.push_back({i,i+1});
+  if (N == 1) return L;
+  int body = N - hasLFE, next;
+  if (body == 6) {                      // hexagon: L C R Ls Cs Rs [LFE]
+    L.triples = {{0,2,1},{3,5,4}};
+    if (hasLFE) L.lfe = 6;
+    return L;
   }
+  if (body % 2) { L.triples = {{0,1,2}}; next = 3; }  // L R C
+  else          { L.pairs = {{0,1}};     next = 2; }  // L R
+  if (hasLFE) L.lfe = next++;
+  for (int i = next; i + 1 < N; i += 2) L.pairs.push_back({i,i+1});
+  if (N == 3) { L.cAlwaysInAll = !hasLFE; L.lfeAlwaysInAll = hasLFE; }
   return L;
 }
 
@@ -90,7 +91,7 @@ static Vec refModel(const Layout& L, Vec x, double link, int plusC, int plusLFE)
   }
   std::vector<bool> inc(L.N, true);
   if (!(plusC || L.cAlwaysInAll)) for (int c : centers) inc[c] = false;
-  if (L.lfe >= 0 && !plusLFE) inc[L.lfe] = false;
+  if (L.lfe >= 0 && !(plusLFE || L.lfeAlwaysInAll)) inc[L.lfe] = false;
   double M = 1e9;
   for (int i = 0; i < L.N; i++) if (inc[i]) M = std::min(M, y[i]);
   Vec o = y;
@@ -133,9 +134,9 @@ static std::string ctx(const Vec& x, double l, double pc, double pl) {
 }
 
 int main(int argc, char** argv) {
-  int sevenHasLFE = argc > 1 ? atoi(argv[1]) : 1;
+  int hasLFE = argc > 1 ? atoi(argv[1]) : 0;
   DUT dut; int N = dut.N;
-  Layout L = makeLayout(N, sevenHasLFE);
+  Layout L = makeLayout(N, hasLFE);
   std::mt19937 rng(12345);
   std::uniform_real_distribution<double> U(0,1);
   const double q[] = {0, .25, .5, .75, 1};
@@ -191,7 +192,7 @@ int main(int argc, char** argv) {
     Vec x = randVec(k%2);
     double pc=ps[rng()%4], pl=ps[rng()%4], lnk=.5+.5*(rng()%3);
     for (int what=0; what<3; what++) {
-      Vec prev; double step = what==0 ? 0.02 : 0.02; double hi = what==0 ? 2 : 1;
+      Vec prev; double step = 0.02; double hi = what==0 ? 2 : 1;
       for (double v=0; v<=hi+1e-9; v+=step) {
         Vec o = what==0 ? dut.run(x,v,pc,pl) : what==1 ? dut.run(x,lnk,v,pl) : dut.run(x,lnk,pc,v);
         if (!prev.empty()) {
@@ -233,7 +234,7 @@ int main(int argc, char** argv) {
   // 6. exclusions at full all-link
   for (int k=0;k<200;k++) {
     Vec x = randVec(k%2);
-    if (L.lfe>=0) {
+    if (L.lfe>=0 && !L.lfeAlwaysInAll) {
       Vec o = dut.run(x,2,1,0);
       check("LFE button off: LFE untouched at any link", std::fabs(o[L.lfe]-x[L.lfe])<EPS,
             ctx(x,2,1,0)+"\n      got "+fmt(o));
@@ -256,15 +257,16 @@ EOF
 
 # ---------------------------------------------------------------- run
 overall=0
-run_config() { # N sevenHasLFE label
-	local N="$1" sh="$2" label="$3" f="$work/t_${1}_${2}"
-	sed -e '/demo \/ test/,$d' \
-		-E -e "s/^(sevenHasLFE|sixOne)[[:space:]]*=.*;/\1 = $sh;/" "$dsp" >"$f.dsp"
+run_config() { # N hasLFE
+	local N="$1" lfe="$2" f="$work/t_${1}_${2}"
+	# drop the demo section (which is where hasLFE lives), then define our own
+	sed -E -e '/demo \/ test/,$d' -e '/^hasLFE[[:space:]]*=/d' "$dsp" >"$f.dsp"
 	cat >>"$f.dsp" <<EOF
+hasLFE = $lfe;
 process = par(i, $N, _)
   : channelLink($N, hslider("link",0,0,2,0.001), hslider("plusC",0,0,1,0.001), hslider("plusLFE",0,0,1,0.001));
 EOF
-	echo "== N=$N $label"
+	echo "== N=$N hasLFE=$lfe"
 	if ! faust -double -a "$work/arch.cpp" "$f.dsp" -o "$f.cpp" 2>"$f.err"; then
 		echo "    faust failed:"
 		sed 's/^/    /' "$f.err" | head -5
@@ -276,15 +278,14 @@ EOF
 			head -5 "$f.gerr" | sed 's/^/    /'
 			overall=1; return
 		}
-	"$f.bin" "$sh" || overall=1
+	"$f.bin" "$lfe" || overall=1
 }
 
 for ((n = 1; n <= maxN; n++)); do
-	if [ "$n" -eq 7 ]; then
-		run_config 7 1 "(6.1: L C R Ls Cs Rs LFE)"
-		run_config 7 0 "(7.0 / 5.0.2: no LFE)"
-	else
-		run_config "$n" 0 ""
+	run_config "$n" 0
+	# there is no 1- or 2-channel layout with an LFE
+	if [ "$n" -ge 3 ]; then
+		run_config "$n" 1
 	fi
 done
 
