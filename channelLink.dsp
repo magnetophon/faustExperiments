@@ -9,6 +9,10 @@ import("stdfaust.lib");
 // https://professional.dolby.com/siteassets/content-creation/dolby-atmos/dolby_atmos_renderer_guide.pdf#page=239
 // The following bed channel configurations are supported by the internal Renderer for Dolby Atmos plug-in and the external Dolby Atmos Renderer:
 // 2.0, 3.0, 5.0, 5.1, 7.0, 7.1, 7.0.2, and 7.1.2
+// vst channel order:
+// https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/vst/vstspeaker.h#L586-L589o
+// pro tools channel order:
+// https://github.com/juce-framework/JUCE/blob/ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a/modules/juce_audio_plugin_client/AAX/SDK/Interfaces/AAX_Enums.h#L258-L260
 
 // Surround channel linking.
 //
