@@ -34,6 +34,7 @@ import("stdfaust.lib");
 //   2   0       Stereo          L R
 //   3   0       LRC             L C R
 //   4   0       Quadro          L R Ls Rs
+//   4   1       LCRS            L C R S
 //   5   0       5.0             L C R Ls Rs
 //   6   0       6.0 Cine        L C R Ls Cs Rs  (hexagon)
 //   6   1       5.1             L C R Ls Rs LFE
@@ -62,7 +63,6 @@ import("stdfaust.lib");
 //
 // NOT supported (they share N and hasLFE with a supported format but have a different
 // channel order, so they would be linked wrongly):
-//   LRCS (4.0):          L C R S. It would be linked as the pairs (L C)(R S).
 //   7.0 SDDS, 7.1 SDDS:  Lc and Rc sit around C, so C is not on channel 2.
 //   5.1.2 Top Side (8):  the LFE is in the middle and only moved for N>9, so it
 //                        would be treated as 7.1.
@@ -109,7 +109,11 @@ with {
   three = (N == 3);
   pC1   = plusC * (1 - three);  // first half:  C is independent in 3.0
   pC2   = max(plusC, three);    // second half: C (or the 2.1 LFE) always joins
-  pL2   = max(plusLFE, three);
+  // if there is an LFE in a 3 or 4 chan config,
+  // it's the only thing in the all group
+  // so always include it
+  pL2   = max(plusLFE, three|(N==4));
+  // pL2   = max(plusLFE, three);
 
   toInternal(0,hasLFE,nrTopSpeakers) = si.bus(N);
   fromInternal(0,hasLFE,nrTopSpeakers) = si.bus(N);
@@ -211,7 +215,7 @@ with {
 };
 
 //------------------------- demo / test --------------------------------------
-N = 4;
+N = 8;
 
 
 process =
