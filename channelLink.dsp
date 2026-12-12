@@ -30,17 +30,25 @@ import("stdfaust.lib");
 //   N   hasLFE  format          channel order
 //   1   0       Mono            M  (passed through)
 //   2   0       Stereo          L R
+// LRC and 2.1 always links the 3th channel in the all group
+// They are identical.
 //   3   0       LRC             L R C
+//   3   0       2.1             L R LFE
 //   4   0       Quadro          L R Ls Rs
 // technically, LRCS does not have an LFE,
 // but the dsp/routing works out like this
+// LRCS and 3.1 always links the 4th channel in the all group
+// They are identical.
 //   4   1       LRCS            L R C S
+//   4   1       3.1             L R C LFE
 //   5   0       5.0             L R C Ls Rs
+//   not an official aax format, might not want to allow it
+//   5   1       4.1             L R LFE Ls Rs
 //   6   0       6.0 Cine        L R C Ls Rs Cs (hexagon)
 //   6   1       5.1             L R C LFE Ls Rs 
 //   7   0       7.0             L R C Sl Sr Ls Rs
 //   7   0       5.0.2 Top Side  L R C Ls Rs Tsl Tsr
-//   7   1       6.1 Cine        L R C Ls Rs Cs LFE  (hexagon)
+//   7   1       6.1 Cine        L R C LFE Ls Rs Cs  (hexagon)
 //   8   1       7.1             L R C LFE Sl Sr Ls Rs
 //   8   1       5.1.2           L R C LFE Ls Rs Ltf Rtf
 //   9   0       7.0.2           L R C Sl Sr Ls Rs Tsl Tsr
@@ -64,7 +72,7 @@ import("stdfaust.lib");
 //   Ambisonics (1OA..7OA): these are not speaker feeds.
 //
 // Other (N, hasLFE) combinations that are no official format also work, following
-// the layout rule above: 2.1 (L R LFE), 3.1 (L R C LFE), 4.1 (L R Ls Rs LFE),
+// the layout rule above: 2.1 (L R LFE), 3.1 (L R C LFE), 4.1 (L R LFE Ls Rs),
 // 8.0, 10.0, ...
 //
 // link goes from 0 to 2:
@@ -90,10 +98,15 @@ channelLink = case {
                 (N, hasLFE, link, plusC, plusLFE) => general(N, enableLFE(N,hasLFE), link, plusC, plusLFE);
               }
               with {
-  enableLFE(N,hasLFE) = (N==12)|(N==14)|(N==16)|
-                        (
-                          hasLFE*(N!=5)*(N!=9)*(N!=11)*(N!=13)*(N!=15)
-                        );
+  // What stage1/stage2 get to see as hasLFE.
+  // For some channel counts the official formats settle it,
+  // for the others it's up to the user.
+  enableLFE(N,hasLFE) = always | (hasLFE & allowed);
+  // every format with this many channels has an LFE (7.1.4, 7.1.6, 9.1.4, 9.1.6)
+  always  = (N==12) | (N==14) | (N==16);
+  // no format with this many channels has an LFE (7.0.2, 5.0.4, 7.0.4, etc.),
+  // so ignore the user's setting
+  allowed = (N!=9) & (N!=11) & (N!=13) & (N!=15);
 };
 
 
@@ -111,11 +124,6 @@ with {
   // it's the only thing in the all group
   // so always include it
   pL2   = max(plusLFE, three|(N==4));
-  // pL2   = max(plusLFE, three);
-
-  toInternal(0,hasLFE) = si.bus(N);
-  fromInternal(0,hasLFE) = si.bus(N);
-  // for N>9, the LFE is no longer the last channel
 
 };
 
@@ -143,9 +151,8 @@ stage1 = case {
             // 6.1: L R C LFE Ls Rs Cs
             ,(front3(s, plusC), _, front3(s, plusC))
            ) : ba.selectbus(7, 2, hasLFE);
-
            (N, hasC, hasLFE, s, plusC) =>
-           generic(N>3,N, hasC, hasLFE*(N>2), s, plusC);
+           generic(N>3, N, hasC, hasLFE & (N>2), s, plusC);
          }
 with {
   generic(0,N, hasC, hasLFE, s, plusC) =
@@ -173,7 +180,7 @@ with {
 };
 
 
-// independent L/R pairs; M must be even
+// independent L/R pairs; an uneven channel is passed through
 // pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, !,1);
 pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, _);
 
@@ -199,10 +206,10 @@ stage2(N, hasC, hasLFE, hasCs, a, plusC, plusLFE) =
                           : ro.interleave(N, 2)
                           : par(i, N, toMin(a * included(i)))
 with {
-  // Where the special channels sit in the CSV internal order.
-  isC(i)   = hasC * (i == 2) + hasCs * (i == 5 + hasLFE);
-  isLFE(i) = hasLFE * (i == 2 + hasC);
-
+  // C sits at index 2; the hexagon's Cs is last, after the LFE if there is one
+  isC(i)   = (hasC & (i == 2)) | (hasCs & (i == 5 + hasLFE));
+  // the LFE follows L R, or L R C
+  isLFE(i) = hasLFE & (i == 2 + hasC);
   // How much channel i takes part in the all-link, 0..1.
   included(i) = 1 - (1-plusC) * isC(i) - (1-plusLFE) * isLFE(i);
 
@@ -216,7 +223,7 @@ with {
 };
 
 //------------------------- demo / test --------------------------------------
-N = 7;
+N = 9;
 
 
 process =
