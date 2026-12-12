@@ -98,10 +98,10 @@ channelLink = case {
               };
 
 general(N, hasLFE, link, plusC, plusLFE,nrTopSpeakers) =
-  toInternal(N>9 & hasLFE,nrTopSpeakers)
+  toInternal((N>9), hasLFE,nrTopSpeakers)
   : stage1(N, hasC(N, hasLFE), hasLFE, s, pC1)
   : stage2(N, hasC(N, hasLFE), hasLFE, hasCs(N, hasLFE), a, pC2, pL2)
-  : fromInternal(N>9 & hasLFE,nrTopSpeakers)
+  : fromInternal((N>9), hasLFE,nrTopSpeakers)
 with {
   s = min(link, 1);
   a = max(link-1, 0);
@@ -111,31 +111,35 @@ with {
   pC2   = max(plusC, three);    // second half: C (or the 2.1 LFE) always joins
   pL2   = max(plusLFE, three);
 
-  toInternal(0,nrTopSpeakers) = si.bus(N);
-  fromInternal(0,nrTopSpeakers) = si.bus(N);
+  toInternal(0,hasLFE,nrTopSpeakers) = si.bus(N);
+  fromInternal(0,hasLFE,nrTopSpeakers) = si.bus(N);
   // for N>9, the LFE is no longer the last channel
+
+  bypassN(N,bypass,proc) = si.bus(N)<:(si.bus(N),proc):ro.interleave(N,2):par(i, N, select2(bypass));
   
-  toInternal(1,nrTopSpeakers) =
-    si.bus(N)
-    <:
-    (
-      (si.bus(N-3),ro.crossNM(1,2))
-    , (si.bus(N-5),ro.crossNM(1,4))
-    , (si.bus(N-7),ro.crossNM(1,6))
-    )
-    : ro.interleave(N,3)
-      :>par(i, N, select3(nrTopSpeakers)) ;
-  
-  fromInternal(1,nrTopSpeakers) =
-    si.bus(N)
-    <:
-    (
-      (si.bus(N-3),ro.crossNM(2,1))
-    , (si.bus(N-5),ro.crossNM(4,1))
-    , (si.bus(N-7),ro.crossNM(6,1))
-    )
-    : ro.interleave(N,3)
-      :>par(i, N, select3(nrTopSpeakers)) ;
+  toInternal(1, hasLFE,nrTopSpeakers) =
+    bypassN(N,hasLFE,
+            si.bus(N)
+            <:
+            (
+              (si.bus(N-3),ro.crossNM(1,2))
+            , (si.bus(N-5),ro.crossNM(1,4))
+            , (si.bus(N-7),ro.crossNM(1,6))
+            )
+            : ro.interleave(N,3)
+              :>par(i, N, select3(nrTopSpeakers)));
+            
+  fromInternal(1,hasLFE,nrTopSpeakers) =
+    bypassN(N,hasLFE,
+            si.bus(N)
+            <:
+            (
+              (si.bus(N-3),ro.crossNM(2,1))
+            , (si.bus(N-5),ro.crossNM(4,1))
+            , (si.bus(N-7),ro.crossNM(6,1))
+            )
+            : ro.interleave(N,3)
+              :>par(i, N, select3(nrTopSpeakers)));
 };
 
 //------------------------------- layout ---------------------------------------
@@ -149,18 +153,25 @@ stage1 = case {
            (6, 1, 0, s, plusC) => front3(s, plusC), front3(s, plusC);
            // 6.1 hexagon: L C R Ls Cs Rs LFE
            (7, 1, 1, s, plusC) => front3(s, plusC), front3(s, plusC), _;
-           // N.0 without C (2.0, 4.0, ...): pairs
-           (N, 0, 0, s, plusC) => pairs(N, s);
-           // N.1 without C (2.1, 4.1, ...): pairs, then LFE
-           (N, 0, 1, s, plusC) => pairs(N-1, s), _;
-           // N.0 with C (3.0, 5.0, 7.0, ...): front3, then pairs
-           (N, 1, 0, s, plusC) => front3(s, plusC), pairs(N-3, s);
-           // N.1 with C (3.1, 5.1, 7.1, ...): front3, then pairs, then LFE
-           (N, 1, 1, s, plusC) => front3(s, plusC), pairs(N-4, s), _;
+
+           (N, hasC, hasLFE, s, plusC) =>
+           si.bus(N)
+           <:
+           ((
+             // N.0 without C (2.0, 4.0, ...): pairs
+             pairs(N, s)
+            // N.1 without C (2.1, 4.1, ...): pairs, then LFE
+            ,(pairs(N-1, s), _)
+            // N.0 with C (3.0, 5.0, 7.0, ...): front3, then pairs
+            ,(front3(s, plusC), pairs(N-3, s))
+            // N.1 with C (3.1, 5.1, 7.1, ...): front3, then pairs, then LFE
+            ,(front3(s, plusC), pairs(N-4, s), _)
+           ) :ba.selectbus(N, 4, 2*hasC+hasLFE))
+           ;
          };
 
 // independent L/R pairs; M must be even
-pairs(M, s) = par(i, M/2, minAll(2, s));
+pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, !,1);
 lerp = it.interpolate_linear;
 
 minAll(N,s) =
@@ -200,8 +211,8 @@ with {
 };
 
 //------------------------- demo / test --------------------------------------
-N = 10;
-hasLFE = 1;
+N = 4;
+
 
 process =
   hgroup("[1]inputs",  par(i, N, hslider("[%i]in %i[style:knob]", (i+1)/(N+1), 0, 1, 0.001)))
@@ -216,5 +227,5 @@ with {
   plusLFE = hslider("plus LFE[style:knob]", 0, 0, 1, 0.001);
   nrTopSpeakers(0) = vgroup("",  hslider("nr of top speakers[style:radio{'two':0;'four':1}]",0,0,1,1)) ;
   nrTopSpeakers(1) = vgroup("",  hslider("nr of top speakers[style:radio{'two':0;'four':1;'six':2}]",0,0,2,1)) ;
-
+  hasLFE = checkbox("has LFE");
 };
