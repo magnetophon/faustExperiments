@@ -20,9 +20,9 @@ import("stdfaust.lib");
 // N and hasLFE (x.0 = 0, x.1 = 1) are compile-time parameters.
 //
 // Layout rule, with body = N - hasLFE:
-//   body odd:  L C R, then any number of L/R pairs, then [LFE]
+//   body odd:  L R C, then any number of L/R pairs, then [LFE]
 //   body even: any number of L/R pairs (no C), then [LFE]
-//   body == 6: the exception, a hexagon: (L C R)(Ls Cs Rs), then [LFE]
+//   body == 6: the exception, a hexagon: (L R C)(Ls Rs Cs), then [LFE]
 // The input order is the official order below, so this is also the internal order.
 // Only exception: for N>9 with LFE, the LFE sits in front of the top speakers on the
 // input, and is moved to the end internally. That needs nrTopSpeakers.
@@ -32,28 +32,28 @@ import("stdfaust.lib");
 //   N   hasLFE  format          channel order
 //   1   0       Mono            M  (passed through)
 //   2   0       Stereo          L R
-//   3   0       LRC             L C R
+//   3   0       LRC             L R C
 //   4   0       Quadro          L R Ls Rs
-//   4   1       LCRS            L C R S
-//   5   0       5.0             L C R Ls Rs
-//   6   0       6.0 Cine        L C R Ls Cs Rs  (hexagon)
-//   6   1       5.1             L C R Ls Rs LFE
-//   7   0       7.0             L C R Sl Sr Ls Rs
-//   7   0       5.0.2 Top Side  L C R Ls Rs Tsl Tsr
-//   7   1       6.1 Cine        L C R Ls Cs Rs LFE  (hexagon)
-//   8   1       7.1             L C R Sl Sr Ls Rs LFE
-//   9   0       7.0.2           L C R Sl Sr Ls Rs Tsl Tsr
-//   9   0       5.0.4           L C R Ls Rs Tfl Tfr Trl Trr
-//   10  1       7.1.2           L C R Sl Sr Ls Rs LFE Tsl Tsr        nrTopSpeakers = 0
-//   10  1       5.1.4           L C R Ls Rs LFE Tfl Tfr Trl Trr      nrTopSpeakers = 1
-//   11  0       7.0.4           L C R Sl Sr Ls Rs Tfl Tfr Trl Trr
-//   12  1       7.1.4           L C R Sl Sr Ls Rs LFE Tfl Tfr Trl Trr    nrTopSpeakers = 1
-//   13  0       7.0.6           L C R Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
-//   13  0       9.0.4           L C R Lw Rw Sl Sr Ls Rs Tfl Tfr Trl Trr
-//   14  1       7.1.6           L C R Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr   nrTopSpeakers = 2
-//   14  1       9.1.4           L C R Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Trl Trr     nrTopSpeakers = 1
-//   15  0       9.0.6           L C R Lw Rw Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
-//   16  1       9.1.6           L C R Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr  nrTopSpeakers = 2
+//   4   1       LRCS            L R C S
+//   5   0       5.0             L R C Ls Rs
+//   6   0       6.0 Cine        L R C Ls Rs Cs (hexagon)
+//   6   1       5.1             L R C Ls Rs LFE
+//   7   0       7.0             L R C Sl Sr Ls Rs
+//   7   0       5.0.2 Top Side  L R C Ls Rs Tsl Tsr
+//   7   1       6.1 Cine        L R C Ls Rs Cs LFE  (hexagon)
+//   8   1       7.1             L R C Sl Sr Ls Rs LFE
+//   9   0       7.0.2           L R C Sl Sr Ls Rs Tsl Tsr
+//   9   0       5.0.4           L R C Ls Rs Tfl Tfr Trl Trr
+//   10  1       7.1.2           L R C Sl Sr Ls Rs LFE Tsl Tsr        nrTopSpeakers = 0
+//   10  1       5.1.4           L R C Ls Rs LFE Tfl Tfr Trl Trr      nrTopSpeakers = 1
+//   11  0       7.0.4           L R C Sl Sr Ls Rs Tfl Tfr Trl Trr
+//   12  1       7.1.4           L R C Sl Sr Ls Rs LFE Tfl Tfr Trl Trr    nrTopSpeakers = 1
+//   13  0       7.0.6           L R C Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
+//   13  0       9.0.4           L R C Lw Rw Sl Sr Ls Rs Tfl Tfr Trl Trr
+//   14  1       7.1.6           L R C Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr   nrTopSpeakers = 2
+//   14  1       9.1.4           L R C Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Trl Trr     nrTopSpeakers = 1
+//   15  0       9.0.6           L R C Lw Rw Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
+//   16  1       9.1.6           L R C Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr  nrTopSpeakers = 2
 //
 // Formats that share an (N, hasLFE) row behave identically: they have the same
 // link structure and differ only in the names of the pairs.
@@ -69,13 +69,13 @@ import("stdfaust.lib");
 //   Ambisonics (1OA..7OA): these are not speaker feeds.
 //
 // Other (N, hasLFE) combinations that are no official format also work, following
-// the layout rule above: 2.1 (L R LFE), 3.1 (L C R LFE), 4.1 (L R Ls Rs LFE),
+// the layout rule above: 2.1 (L R LFE), 3.1 (L R C LFE), 4.1 (L R Ls Rs LFE),
 // 8.0, 10.0, ...
 //
 // link goes from 0 to 2:
 //   0 .. 1  "0% Stereo" .. "100% Stereo":
 //           every L/R pair links independently of the other pairs.
-//           With plusC, C joins the L/R pair (L C R link as a group).
+//           With plusC, C joins the L/R pair (L R C link as a group).
 //           Without plusC, C stays fully independent.
 //           LFE is never linked here.
 //   1 .. 2  "0% All" .. "100% All":
@@ -88,20 +88,26 @@ import("stdfaust.lib");
 // L R, so it is kept out of the first half and always linked in during the second half.
 // plusC and plusLFE are ignored.
 //
-// N and hasLFE are compile-time parameters.
-//
-// Internal layout matches CSV order (L C R ... LFE).
+// N is a compile-time parameter.
 
 channelLink = case {
                 (1, hasLFE, link, plusC, plusLFE, nrTopSpeakers) => _;
-                (N, hasLFE, link, plusC, plusLFE, nrTopSpeakers) => general(N, hasLFE, link, plusC, plusLFE, nrTopSpeakers);
-              };
+                (N, hasLFE, link, plusC, plusLFE, nrTopSpeakers) => general(N, enableLFE(N,hasLFE), link, plusC, plusLFE, nrTopSpeakers);
+              }
+              with {
+  enableLFE(N,hasLFE) = (N==12)|(N==14)|(N==16)|
+                        (
+                          hasLFE*(N!=5)*(N!=9)*(N!=11)*(N!=13)*(N!=15)
+                        );
+};
+
 
 general(N, hasLFE, link, plusC, plusLFE,nrTopSpeakers) =
-  toInternal((N>9), hasLFE,nrTopSpeakers)
-  : stage1(N, hasC(N, hasLFE), hasLFE, s, pC1)
+  // toInternal((N>9), hasLFE,nrTopSpeakers)
+  // :
+  stage1(N, hasC(N, hasLFE), hasLFE, s, pC1)
   : stage2(N, hasC(N, hasLFE), hasLFE, hasCs(N, hasLFE), a, pC2, pL2)
-  : fromInternal((N>9), hasLFE,nrTopSpeakers)
+// : fromInternal((N>9), hasLFE,nrTopSpeakers)
 with {
   s = min(link, 1);
   a = max(link-1, 0);
@@ -132,7 +138,7 @@ with {
             )
             : ro.interleave(N,3)
               :>par(i, N, select3(nrTopSpeakers)));
-            
+  
   fromInternal(1,hasLFE,nrTopSpeakers) =
     bypassN(N,hasLFE,
             si.bus(N)
@@ -148,34 +154,63 @@ with {
 
 //------------------------------- layout ---------------------------------------
 hasCs(N, lfe) = (N - lfe == 6);
-hasC(N, lfe)  = max(hasCs(N, lfe), (N - lfe) % 2);
+// hasC(N, lfe)  = max(hasCs(N, lfe), (N - lfe) % 2);
+hasC(N, lfe)  = hasCs(N, lfe) | ((N - lfe) % 2);
 
 //------------------------------- first half -----------------------------------
 // independent stereo groups
 stage1 = case {
-           // 6.0 hexagon: L C R Ls Cs Rs
-           (6, 1, 0, s, plusC) => front3(s, plusC), front3(s, plusC);
-           // 6.1 hexagon: L C R Ls Cs Rs LFE
-           (7, 1, 1, s, plusC) => front3(s, plusC), front3(s, plusC), _;
+
+           (6, hasC, hasLFE, s, plusC) =>
+           si.bus(6)           
+           <:(
+           // 6.0 hexagon: L R C Ls Rs Cs 
+           front3(s, plusC),    front3(s, plusC)
+           // 5.1: L R C Ls Rs Cs
+           ,(front3(s, plusC), _ , minAll(2, s))
+         ):ba.selectbus(N, 2, hasLFE);
+           (7, 1, 1, s, plusC) =>
+           si.bus(7)
+           <:(
+             // 7.0:  L R C Lsr Rsr Lss Rss
+             (front3(s, plusC), pairs(N-3, s))
+            // 6.1 hexagon: L R C Ls Rs Cs LFE
+            ,(front3(s, plusC), _, front3(s, plusC))
+           ):ba.selectbus(N, 2, hasLFE);
 
            (N, hasC, hasLFE, s, plusC) =>
-           si.bus(N)
-           <:
-           ((
-             // N.0 without C (2.0, 4.0, ...): pairs
-             pairs(N, s)
-            // N.1 without C (2.1, 4.1, ...): pairs, then LFE
-            ,(pairs(N-1, s), _)
-            // N.0 with C (3.0, 5.0, 7.0, ...): front3, then pairs
-            ,(front3(s, plusC), pairs(N-3, s))
-            // N.1 with C (3.1, 5.1, 7.1, ...): front3, then pairs, then LFE
-            ,(front3(s, plusC), pairs(N-4, s), _)
-           ) :ba.selectbus(N, 4, 2*hasC+hasLFE))
-           ;
-         };
+           generic(N>3,N, hasC, hasLFE*(N>2), s, plusC);
+         }
+with {
+  generic(0,N, hasC, hasLFE, s, plusC) =
+    si.bus(N)
+    <:
+    ((
+      // N.0 without C (2.0, 4.0, ...): pairs
+      pairs(N, s)
+     // N.1 without C (2.1, 4.1, ...): pairs, then LFE
+     ,(pairs(N-1, s), _)
+    ) :ba.selectbus(N, 2, hasLFE));
+  generic(1,N, hasC, hasLFE, s, plusC) =
+    si.bus(N)
+    <:
+    ((
+      // N.0 without C (2.0, 4.0, ...): pairs
+      pairs(N, s)
+     // N.1 without C (2.1, 4.1, ...): pairs, then LFE
+     ,(pairs(N-1, s), _)
+     // N.0 with C (3.0, 5.0, 7.0, ...): front3, then pairs
+     ,(front3(s, plusC), pairs(N-3, s))
+     // N.1 with C (3.1, 5.1, 7.1, ...): front3, then LFE, then pairs
+     ,(front3(s, plusC), _ , pairs(N-4, s))
+    ) :ba.selectbus(N, 4, 2*hasC+hasLFE));
+};
+
 
 // independent L/R pairs; M must be even
-pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, !,1);
+// pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, !,1);
+pairs(M, s) = par(i, M/2, minAll(2, s)),par(i,((M/2)%1)>0, _);
+
 lerp = it.interpolate_linear;
 
 minAll(N,s) =
@@ -183,8 +218,8 @@ minAll(N,s) =
   : ro.interleave(N, 2)
   : par(i, N, lerp(s));
 
-// L C R: with plusC the group is {L,C,R}, otherwise C passes through
-front3(s, plusC, l, c, r) = lerp(s, l, mLR), lerp(s*plusC, c, mC), lerp(s, r, mLR)
+// L R C: with plusC the group is {L,R,C}, otherwise C passes through
+front3(s, plusC, l, r, c) = lerp(s, l, mLR), lerp(s, r, mLR), lerp(s*plusC, c, mC)
 with {
   lr  = min(l, r);
   mC  = min(lr, c);          // full group minimum
@@ -193,14 +228,14 @@ with {
 
 //------------------------------- second half ----------------------------------
 // interpolate to the min of all included channels
-stage2(N, hasC, lfe, hasCs, a, plusC, plusLFE) =
+stage2(N, hasC, hasLFE, hasCs, a, plusC, plusLFE) =
   si.bus(N) <: si.bus(N), (masked : ba.parallelMin(N) <: si.bus(N))
                           : ro.interleave(N, 2)
                           : par(i, N, toMin(a * included(i)))
 with {
   // Where the special channels sit in the CSV internal order.
-  isC(i)   = hasC * (i == 1) + hasCs * (i == 4);
-  isLFE(i) = lfe * (i == N - 1);
+  isC(i)   = hasC * (i == 2) + hasCs * (i == 6);
+  isLFE(i) = hasLFE * (i == 3);
 
   // How much channel i takes part in the all-link, 0..1.
   included(i) = 1 - (1-plusC) * isC(i) - (1-plusLFE) * isLFE(i);
@@ -215,7 +250,7 @@ with {
 };
 
 //------------------------- demo / test --------------------------------------
-N = 8;
+N = 3;
 
 
 process =
