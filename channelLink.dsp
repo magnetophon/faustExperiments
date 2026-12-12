@@ -34,26 +34,29 @@ import("stdfaust.lib");
 //   2   0       Stereo          L R
 //   3   0       LRC             L R C
 //   4   0       Quadro          L R Ls Rs
+// technically, LRCS does not have an LFE,
+// but the dsp/routing works out like this
 //   4   1       LRCS            L R C S
 //   5   0       5.0             L R C Ls Rs
 //   6   0       6.0 Cine        L R C Ls Rs Cs (hexagon)
-//   6   1       5.1             L R C Ls Rs LFE
+//   6   1       5.1             L R C LFE Ls Rs 
 //   7   0       7.0             L R C Sl Sr Ls Rs
 //   7   0       5.0.2 Top Side  L R C Ls Rs Tsl Tsr
 //   7   1       6.1 Cine        L R C Ls Rs Cs LFE  (hexagon)
-//   8   1       7.1             L R C Sl Sr Ls Rs LFE
+//   8   1       7.1             L R C LFE Sl Sr Ls Rs
+//   8   1       5.1.2           L R C LFE Ls Rs Ltf Rtf
 //   9   0       7.0.2           L R C Sl Sr Ls Rs Tsl Tsr
 //   9   0       5.0.4           L R C Ls Rs Tfl Tfr Trl Trr
-//   10  1       7.1.2           L R C Sl Sr Ls Rs LFE Tsl Tsr        nrTopSpeakers = 0
-//   10  1       5.1.4           L R C Ls Rs LFE Tfl Tfr Trl Trr      nrTopSpeakers = 1
+//   10  1       7.1.2           L R C LFE Sl Sr Ls Rs Tsl Tsr        nrTopSpeakers = 0
+//   10  1       5.1.4           L R C LFE Ls Rs Tfl Tfr Trl Trr      nrTopSpeakers = 1
 //   11  0       7.0.4           L R C Sl Sr Ls Rs Tfl Tfr Trl Trr
-//   12  1       7.1.4           L R C Sl Sr Ls Rs LFE Tfl Tfr Trl Trr    nrTopSpeakers = 1
+//   12  1       7.1.4           L R C LFE Sl Sr Ls Rs Tfl Tfr Trl Trr    nrTopSpeakers = 1
 //   13  0       7.0.6           L R C Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
 //   13  0       9.0.4           L R C Lw Rw Sl Sr Ls Rs Tfl Tfr Trl Trr
-//   14  1       7.1.6           L R C Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr   nrTopSpeakers = 2
-//   14  1       9.1.4           L R C Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Trl Trr     nrTopSpeakers = 1
+//   14  1       7.1.6           L R C LFE Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr   nrTopSpeakers = 2
+//   14  1       9.1.4           L R C LFE Lw Rw Sl Sr Ls Rs Tfl Tfr Trl Trr     nrTopSpeakers = 1
 //   15  0       9.0.6           L R C Lw Rw Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr
-//   16  1       9.1.6           L R C Lw Rw Sl Sr Ls Rs LFE Tfl Tfr Tsl Tsr Trl Trr  nrTopSpeakers = 2
+//   16  1       9.1.6           L R C LFE Lw Rw Sl Sr Ls Rs Tfl Tfr Tsl Tsr Trl Trr  nrTopSpeakers = 2
 //
 // Formats that share an (N, hasLFE) row behave identically: they have the same
 // link structure and differ only in the names of the pairs.
@@ -63,9 +66,6 @@ import("stdfaust.lib");
 //
 // NOT supported (they share N and hasLFE with a supported format but have a different
 // channel order, so they would be linked wrongly):
-//   7.0 SDDS, 7.1 SDDS:  Lc and Rc sit around C, so C is not on channel 2.
-//   5.1.2 Top Side (8):  the LFE is in the middle and only moved for N>9, so it
-//                        would be treated as 7.1.
 //   Ambisonics (1OA..7OA): these are not speaker feeds.
 //
 // Other (N, hasLFE) combinations that are no official format also work, following
@@ -166,7 +166,7 @@ stage1 = case {
            <:(
            // 6.0 hexagon: L R C Ls Rs Cs 
            front3(s, plusC),    front3(s, plusC)
-           // 5.1: L R C Ls Rs Cs
+           // 5.1: L R C LFE Ls Rs
            ,(front3(s, plusC), _ , minAll(2, s))
          ):ba.selectbus(N, 2, hasLFE);
            (7, 1, 1, s, plusC) =>
@@ -174,7 +174,7 @@ stage1 = case {
            <:(
              // 7.0:  L R C Lsr Rsr Lss Rss
              (front3(s, plusC), pairs(N-3, s))
-            // 6.1 hexagon: L R C Ls Rs Cs LFE
+            // 6.1: L R C LFE Ls Rs Cs
             ,(front3(s, plusC), _, front3(s, plusC))
            ):ba.selectbus(N, 2, hasLFE);
 
