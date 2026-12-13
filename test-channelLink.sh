@@ -50,23 +50,28 @@ struct Layout {
   std::vector<std::array<int,2>> pairs;    // L R
   int lfe = -1;
   bool cAlwaysInAll = false;    // 3.0: C joins in the 2nd half regardless of plusC
-  bool lfeAlwaysInAll = false;  // 2.1: same for LFE and plusLFE
+  bool lfeAlwaysInAll = false;  // 2.1, 3.1, LRCS: same for LFE and plusLFE
 };
 
 static Layout makeLayout(int N, int hasLFE) {
   Layout L; L.N = N;
   if (N == 1) return L;
+  // for some channel counts the official formats override the user's hasLFE
+  if (N == 12 || N == 14 || N == 16) hasLFE = 1;
+  if (N == 9 || N == 11 || N == 13 || N == 15) hasLFE = 0;
   int body = N - hasLFE, next;
-  if (body == 6) {                      // hexagon: L C R Ls Cs Rs [LFE]
-    L.triples = {{0,2,1},{3,5,4}};
-    if (hasLFE) L.lfe = 6;
+  if (body == 6) {                      // hexagon: L R C [LFE] Ls Rs Cs
+    int ls = 3 + hasLFE;
+    L.triples = {{0,1,2},{ls,ls+1,ls+2}};
+    if (hasLFE) L.lfe = 3;
     return L;
   }
   if (body % 2) { L.triples = {{0,1,2}}; next = 3; }  // L R C
   else          { L.pairs = {{0,1}};     next = 2; }  // L R
   if (hasLFE) L.lfe = next++;
   for (int i = next; i + 1 < N; i += 2) L.pairs.push_back({i,i+1});
-  if (N == 3) { L.cAlwaysInAll = !hasLFE; L.lfeAlwaysInAll = hasLFE; }
+  if (N == 3) L.cAlwaysInAll = !hasLFE;
+  if (N == 3 || N == 4) L.lfeAlwaysInAll = hasLFE;
   return L;
 }
 

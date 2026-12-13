@@ -101,12 +101,14 @@ channelLink = case {
   // What stage1/stage2 get to see as hasLFE.
   // For some channel counts the official formats settle it,
   // for the others it's up to the user.
-  enableLFE(N,hasLFE) = always | (hasLFE & allowed);
+  enableLFE(N,hasLFE) = always | (hasLFE & allowed)
+  with {
   // every format with this many channels has an LFE (7.1.4, 7.1.6, 9.1.4, 9.1.6)
   always  = (N==12) | (N==14) | (N==16);
   // no format with this many channels has an LFE (7.0.2, 5.0.4, 7.0.4, etc.),
   // so ignore the user's setting
   allowed = (N!=9) & (N!=11) & (N!=13) & (N!=15);
+};
 };
 
 
@@ -223,7 +225,7 @@ with {
 };
 
 //------------------------- demo / test --------------------------------------
-N = 9;
+N = 7;
 
 
 process =
