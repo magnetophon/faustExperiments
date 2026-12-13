@@ -80,29 +80,56 @@ with {
   // The angle from the look axis, in radians, around which the pattern stays
   // quietest: the lowest mean power within +/- nullWidth degrees. That favours
   // wide, deep nulls, which forgive errors in the direction estimate.
-  // It only depends on the pattern slider, so it runs at control rate.
-  nullWidth = 10;
-  step = 2; // search resolution in degrees
-  nrAngles = 180/step + 1;
-
+  // It only depends on the pattern, so it is looked up in a table with one
+  // entry per step of the pattern slider, computed when the DSP starts.
+  // The table holds every step of every search, and the answer of each search
+  // is its last value. (A second, shorter table filled from this one would be
+  // smaller, but Faust 2.70 never fills the inner table of such a pair.)
   nullAngle =
-    // evaluate the weights once, and feed them to every candidate angle
-    par(n, N+1, weight(n)) <: par(j, nrAngles, (cost(j), j))
-    : quietest(nrAngles) : (!, *(step*deg2rad))
+    rdtable(nrPatterns*searchLen, search, patternNr*searchLen + searchLen - 1)
   with {
-    // inputs: the weights, output: the pattern's response at angle t (degrees)
-    level(t) = par(n, N+1, *(legendre(n, cos(t*deg2rad)))) :> _;
-    cost(j) =
-      si.bus(N+1)
-      <: par(k, 2*nullWidth/step + 1, (level((j+k)*step - nullWidth) <: *))
-      :> _;
+    patternNr = int(pattern/patternStep + 0.5) : max(0) : min(nrPatterns-1);
+  };
 
-    // len pairs of (cost, index) -> the pair with the lowest cost
-    quietest(1) = _, _;
-    quietest(len) =
-      quietest(int(len/2)), quietest(len - int(len/2)) : lower;
-    lower(c1, j1, c2, j2) =
-      select2(c2 < c1, c1, c2), select2(c2 < c1, j1, j2);
+  patternStep = 0.01;
+  nrPatterns = 126;
+  nullWidth = 10;
+  // how far from the quietest degree to look for a zero crossing, in degrees
+  reach = 6;
+  nrBisections = 20;
+  // one search takes: 181 angles, 2 bracket ends, and the bisections
+  searchLen = 181 + 2 + nrBisections;
+
+  // One angle per sample. First find the quietest whole degree. If the pattern
+  // crosses zero near it, pin down the crossing by bisection.
+  search = loop ~ si.bus(5) : (!, !, !, _, _) :> *(0.5*deg2rad)
+  with {
+    t = ba.time % searchLen;
+    pat = int(ba.time / searchLen) * patternStep;
+
+    // the pattern's response at angle x (degrees)
+    level(x) = sum(n, N+1, weightAt(pat, n) * legendre(n, cos(x*deg2rad)));
+    power(x) = level(x) * level(x);
+    cost = sum(k, 2*nullWidth+1, power(t + k - nullWidth));
+
+    // state: lowest cost, its angle, level at the lower end, the bracket
+    loop(bestCost, best, vlo, lo, hi) =
+      select2(better, bestCost, cost),
+      select2(better, best, t),
+      select2(t == 181, vlo, v),
+      ba.if(t == 182, ba.if(crossing, best - reach, best),
+        ba.if((t > 182) & same, x, lo)),
+      ba.if(t == 182, ba.if(crossing, best + reach, best),
+        ba.if((t > 182) & (same == 0), x, hi))
+    with {
+      better = (t == 0) | ((t < 181) & (cost < bestCost));
+      // the angle to probe: both ends of the bracket, then its middle
+      x = ba.if(t == 181, best - reach, ba.if(t == 182, best + reach, 0.5*(lo+hi)));
+      v = level(x);
+      same = v*vlo > 0;
+      // the threshold keeps rounding noise from counting as a zero crossing
+      crossing = (v*vlo < 0) & (min(abs(v), abs(vlo)) > 0.00001);
+    };
   };
 
   // ---- virtual microphone -------------------------------------------------
@@ -143,18 +170,21 @@ with {
   // 0.75     = max-rE of order N (small rear lobes)
   // 1        = hypercardioid of order N (maximum directivity)
   // 1.25     = figure-8 (first order)
-  pattern = hslider("[3]pattern [style:knob]", 0.5, 0, 1.25, 0.01);
+  pattern = hslider("[3]pattern [style:knob]", 0.5, 0, 1.25, patternStep);
 
   // position in the list of patterns:
   // 0..N = omni and cardioids, N+1 = max-rE, N+2 = hypercardioid, N+3 = figure-8
-  pos = 2*N*min(pattern, 0.5) + 4*max(0, pattern - 0.5);
-  hat(j) = max(0, 1 - abs(pos - j));
+  weight(n) = weightAt(pattern, n);
 
-  weight(n) =
+  weightAt(p, n) =
     sum(k, N+1, cardioid(k, n) * hat(k))
     + maxre(n) * hat(N+1)
     + hyper(n) * hat(N+2)
-    + (n == 1) * hat(N+3);
+    + (n == 1) * hat(N+3)
+  with {
+    pos = 2*N*min(p, 0.5) + 4*max(0, p - 0.5);
+    hat(j) = max(0, 1 - abs(pos - j));
+  };
 
   fact(0) = 1.0;
   fact(n) = n * fact(n-1);
