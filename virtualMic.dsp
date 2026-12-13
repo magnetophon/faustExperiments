@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.6";
+declare version "0.7";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -8,8 +8,8 @@ import("stdfaust.lib");
 // ambisonic order, 1 or higher
 order = 3;
 
-// averaging time of the direction estimate, in seconds
-tau = 0.3;
+// cutoff of the speed estimate of the One Euro filter, in Hz
+dCutoff = 1;
 
 process = virtualMic(order);
 
@@ -38,8 +38,8 @@ with {
 
   // nch inputs -> azimuth and elevation in radians
   direction =
-    si.bus(nch) <: (intensity(0) : avg), (intensity(1) : avg), (intensity(2) : avg)
-    : steer;
+    si.bus(nch) <: intensity(0), intensity(1), intensity(2)
+    : oneEuro3 : steer;
 
   steer(ix, iy, iz) =
     ba.selectn(4, steering, manualAz, sourceAz, sourceAz + ma.PI, nullAz),
@@ -212,7 +212,44 @@ with {
   // Every degree n is correlated with degree n-1. For a single source in the
   // unit direction u this gives, summed over the channels of that pair:
   //   sum(coef * lower * upper) = n * u * W^2
-  avg = si.smooth(ba.tau2pole(tau));
+
+  // One Euro filter (https://gery.casiez.net/1euro/) on the intensity vector,
+  // after fi.oneEuro by David Braun (MIT license). Differences:
+  // - the three axes share one cutoff, so the vector is not bent towards the
+  //   fastest axis, and there is no wrap at +/-180 degrees
+  // - "speed" is the distance (0..2) between the directions of the slowly
+  //   averaged input and of the output, so beta does not depend on the level
+  // - with freq and beta both at 0 the output is held exactly
+
+  // knob 0..1 -> 0..10 Hz, with most of the travel at the slow end
+  hz(k) = 10*k*k*k;
+  freq = hslider("[6]freq [style:knob]", 0.376, 0, 1, 0.001) : hz;
+  beta = hslider("[7]beta [style:knob]", 0.5, 0, 1, 0.001) : hz;
+
+  // one-pole lowpass with a time-varying cutoff in Hz; 0 Hz holds
+  lowpass(fc, x) = loop ~ _
+  with {
+    w = 2*ma.PI*fc;
+    loop(y) = y + w/(w + ma.SR) * (x - y);
+  };
+
+  length3(x, y, z) = sqrt(x*x + y*y + z*z);
+
+  oneEuro3(x, y, z) = loop ~ si.bus(3)
+  with {
+    ax = lowpass(dCutoff, x);
+    ay = lowpass(dCutoff, y);
+    az = lowpass(dCutoff, z);
+    alen = length3(ax, ay, az) : max(1e-12);
+
+    loop(hx, hy, hz) = track(hx, x), track(hy, y), track(hz, z)
+    with {
+      hlen = length3(hx, hy, hz) : max(1e-12);
+      speed = length3(ax/alen - hx/hlen, ay/alen - hy/hlen, az/alen - hz/hlen);
+      w = 2*ma.PI * (freq + beta*speed);
+      track(h, v) = h + w/(w + ma.SR) * (v - h);
+    };
+  };
 
   // d: 0 = x, 1 = y, 2 = z
   // Each upper channel j only couples to one or two lower channels, so only
