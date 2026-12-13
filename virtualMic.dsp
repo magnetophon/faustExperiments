@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.5";
+declare version "0.6";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -8,7 +8,7 @@ import("stdfaust.lib");
 // ambisonic order, 1 or higher
 order = 3;
 
-// averaging time of the direction estimate for automatic steering, in seconds
+// averaging time of the direction estimate, in seconds
 tau = 0.3;
 
 process = virtualMic(order);
@@ -16,7 +16,9 @@ process = virtualMic(order);
 
 // Virtual microphone of order N.
 // Input: AmbiX (ACN channel order, SN3D normalisation), (N+1)^2 channels.
-// Steering is manual, towards the estimated direction of arrival, or away from it.
+// Steering is either manual, or follows the estimated direction of arrival:
+// aiming the mic at the source or away from it, or putting a null of the
+// pattern on it.
 
 virtualMic(N) =
   si.bus(nch) <: direction, si.bus(nch) : mic
@@ -26,12 +28,11 @@ with {
   rad2deg = 180/ma.PI;
 
   // ---- steering -----------------------------------------------------------
-  // 0 = manual, 1 = towards the source, 2 = the opposite direction
-  steering = nentry(
-    "[0]steering [style:menu{'manual':0;'automatic':1;'steer away':2}]",
-    0, 0, 2, 1);
+  steering = nentry("[0]steering [style:menu{'manual':0;'automatic':1;'steer away':2;'null source':3}]",
+    0, 0, 3, 1);
 
-  // only used when steering manually
+  // manual: the look direction
+  // null source: the preferred look direction, see below
   manualAz = hslider("[1]azimuth [unit:deg] [style:knob]", 0, -180, 180, 0.1) * deg2rad;
   manualEl = hslider("[2]elevation [unit:deg] [style:knob]", 0, -90, 90, 0.1) * deg2rad;
 
@@ -41,14 +42,67 @@ with {
     : steer;
 
   steer(ix, iy, iz) =
-    select3(steering, manualAz, sourceAz, sourceAz + ma.PI),
-    select3(steering, manualEl, sourceEl, 0 - sourceEl)
+    ba.selectn(4, steering, manualAz, sourceAz, sourceAz + ma.PI, nullAz),
+    ba.selectn(4, steering, manualEl, sourceEl, 0 - sourceEl, nullEl)
   with {
-    // the meters show the detected direction, also when steering manually
+    // the meters show the detected direction, in all modes
     sourceAz = atan2(iy, ix) * rad2deg
       : hbargraph("[4]source azimuth [unit:deg]", -180, 180) : *(deg2rad);
     sourceEl = atan2(iz, sqrt(ix*ix + iy*iy)) * rad2deg
       : hbargraph("[5]source elevation [unit:deg]", -90, 90) : *(deg2rad);
+
+    // The source is in the null when the look direction is nullAngle away from
+    // it. That is a whole cone of directions: take the one closest to the
+    // manual azimuth and elevation.
+    // s: source, d: manual direction, p: part of d perpendicular to s
+    sx = cos(sourceEl) * cos(sourceAz);
+    sy = cos(sourceEl) * sin(sourceAz);
+    sz = sin(sourceEl);
+    dx = cos(manualEl) * cos(manualAz);
+    dy = cos(manualEl) * sin(manualAz);
+    dz = sin(manualEl);
+    dot = dx*sx + dy*sy + dz*sz;
+    // the small horizontal bias decides when d is (anti)parallel to s
+    bias = 0.001;
+    px = dx - dot*sx - bias*sin(sourceAz);
+    py = dy - dot*sy + bias*cos(sourceAz);
+    pz = dz - dot*sz;
+    plen = sqrt(px*px + py*py + pz*pz) : max(1e-9);
+
+    lx = cos(nullAngle)*sx + sin(nullAngle)*px/plen;
+    ly = cos(nullAngle)*sy + sin(nullAngle)*py/plen;
+    lz = cos(nullAngle)*sz + sin(nullAngle)*pz/plen;
+    nullAz = atan2(ly, lx);
+    nullEl = atan2(lz, sqrt(lx*lx + ly*ly));
+  };
+
+  // ---- largest null -------------------------------------------------------
+  // The angle from the look axis, in radians, around which the pattern stays
+  // quietest: the lowest mean power within +/- nullWidth degrees. That favours
+  // wide, deep nulls, which forgive errors in the direction estimate.
+  // It only depends on the pattern slider, so it runs at control rate.
+  nullWidth = 10;
+  step = 2; // search resolution in degrees
+  nrAngles = 180/step + 1;
+
+  nullAngle =
+    // evaluate the weights once, and feed them to every candidate angle
+    par(n, N+1, weight(n)) <: par(j, nrAngles, (cost(j), j))
+    : quietest(nrAngles) : (!, *(step*deg2rad))
+  with {
+    // inputs: the weights, output: the pattern's response at angle t (degrees)
+    level(t) = par(n, N+1, *(legendre(n, cos(t*deg2rad)))) :> _;
+    cost(j) =
+      si.bus(N+1)
+      <: par(k, 2*nullWidth/step + 1, (level((j+k)*step - nullWidth) <: *))
+      :> _;
+
+    // len pairs of (cost, index) -> the pair with the lowest cost
+    quietest(1) = _, _;
+    quietest(len) =
+      quietest(int(len/2)), quietest(len - int(len/2)) : lower;
+    lower(c1, j1, c2, j2) =
+      select2(c2 < c1, c1, c2), select2(c2 < c1, j1, j2);
   };
 
   // ---- virtual microphone -------------------------------------------------
