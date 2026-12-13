@@ -29,7 +29,7 @@ with {
 
   // ---- steering -----------------------------------------------------------
   steering = nentry("[0]steering [style:radio{'manual':0;'automatic':1;'steer away':2;'null source':3}]",
-    0, 0, 3, 1);
+                    0, 0, 3, 1);
 
   // manual: the look direction
   // null source: the preferred look direction, see below
@@ -188,8 +188,8 @@ with {
 
   // complement: everything the mic leaves out, omni minus mic. The response
   // becomes 1 minus the pattern, so it has a null on the look axis.
-  complement = checkbox("[3b]complement");
-  outWeight(n) = select2(complement, weight(n), (n == 0) - weight(n));
+  complement = hslider("[3b]complement [style:knob]", 0, 0, 1, 0.001);
+  outWeight(n) = it.interpolate_linear(complement, weight(n), (n == 0) - weight(n));
 
   fact(0) = 1.0;
   fact(n) = n * fact(n-1);
@@ -264,7 +264,7 @@ with {
   term(d, j) =
     si.bus(nch)
     <: ba.selector(j, nch), (si.bus(nch) <: partner(-1), partner(1) :> _)
-    : *
+                            : *
   with {
     n = degree(j);
     m = index(j);
