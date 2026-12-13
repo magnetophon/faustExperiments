@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.7";
+declare version "0.8";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -140,7 +140,7 @@ with {
     : ro.interleave(nch, 2) : par(i, nch, *) :> _
   with {
     // look direction: SN3D spherical harmonics, ACN index i = n*(n+1) + m
-    gain(i) = weight(n) * norm * alp(n-am, am) * trig
+    gain(i) = outWeight(n) * norm * alp(n-am, am) * trig
     with {
       n = degree(i);
       m = index(i);
@@ -185,6 +185,11 @@ with {
     pos = 2*N*min(p, 0.5) + 4*max(0, p - 0.5);
     hat(j) = max(0, 1 - abs(pos - j));
   };
+
+  // complement: everything the mic leaves out, omni minus mic. The response
+  // becomes 1 minus the pattern, so it has a null on the look axis.
+  complement = checkbox("[3b]complement");
+  outWeight(n) = select2(complement, weight(n), (n == 0) - weight(n));
 
   fact(0) = 1.0;
   fact(n) = n * fact(n-1);
