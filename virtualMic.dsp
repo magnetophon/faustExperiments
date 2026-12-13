@@ -1,12 +1,12 @@
 declare name "virtualMic";
-declare version "0.2";
+declare version "0.3";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // ambisonic order, 1 or higher
-order = 4;
+order = 3;
 
 process = virtualMic(order);
 
@@ -14,8 +14,8 @@ process = virtualMic(order);
 // Virtual microphone of order N.
 // Input: AmbiX (ACN channel order, SN3D normalisation), (N+1)^2 channels.
 
-// smooth the gains, not the angles, so the +/-180 degree wrap doesn't sweep
 virtualMic(N) =
+  // smooth the gains, not the angles, so the +/-180 degree wrap doesn't sweep
   si.bus(nch), par(i, nch, gain(i) : si.smoo)
   : ro.interleave(nch, 2) : par(i, nch, *) :> _
 with {
@@ -28,8 +28,8 @@ with {
   // k/(2N)   = cardioid of order k, for k = 1..N
   // 0.75     = max-rE of order N (small rear lobes)
   // 1        = hypercardioid of order N (maximum directivity)
-  // 2        = figure-8 (first order)
-  pattern = hslider("[2]pattern [style:knob]", 0.5, 0, 2, 0.01);
+  // 1.25     = figure-8 (first order)
+  pattern = hslider("[2]pattern [style:knob]", 0.5, 0, 1.25, 0.01);
 
   // ---- pattern: one weight per ambisonic degree n -------------------------
   // The on-axis response is sum(a_n * P_n(cos(angle))), and the weights of
@@ -37,13 +37,11 @@ with {
 
   // position in the list of patterns:
   // 0..N = omni and cardioids, N+1 = max-rE, N+2 = hypercardioid, N+3 = figure-8
-  pos = 2*N*min(pattern, 0.5)
-      + 4*max(0, min(pattern, 1) - 0.5)
-      + max(0, pattern - 1);
+  pos = 2*N*min(pattern, 0.5) + 4*max(0, pattern - 0.5);
   hat(j) = max(0, 1 - abs(pos - j));
 
   weight(n) =
-      sum(k, N+1, cardioid(k, n) * hat(k))
+    sum(k, N+1, cardioid(k, n) * hat(k))
     + maxre(n) * hat(N+1)
     + hyper(n) * hat(N+2)
     + (n == 1) * hat(N+3);
