@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.4";
+declare version "0.5";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -16,7 +16,7 @@ process = virtualMic(order);
 
 // Virtual microphone of order N.
 // Input: AmbiX (ACN channel order, SN3D normalisation), (N+1)^2 channels.
-// Steering is either manual, or follows the estimated direction of arrival.
+// Steering is manual, towards the estimated direction of arrival, or away from it.
 
 virtualMic(N) =
   si.bus(nch) <: direction, si.bus(nch) : mic
@@ -26,8 +26,10 @@ with {
   rad2deg = 180/ma.PI;
 
   // ---- steering -----------------------------------------------------------
-  // unchecked = manual, checked = automatic
-  automatic = checkbox("[0]automatic steering");
+  // 0 = manual, 1 = towards the source, 2 = the opposite direction
+  steering = nentry(
+    "[0]steering [style:menu{'manual':0;'automatic':1;'steer away':2}]",
+    0, 0, 2, 1);
 
   // only used when steering manually
   manualAz = hslider("[1]azimuth [unit:deg] [style:knob]", 0, -180, 180, 0.1) * deg2rad;
@@ -39,8 +41,8 @@ with {
     : steer;
 
   steer(ix, iy, iz) =
-    select2(automatic, manualAz, sourceAz),
-    select2(automatic, manualEl, sourceEl)
+    select3(steering, manualAz, sourceAz, sourceAz + ma.PI),
+    select3(steering, manualEl, sourceEl, 0 - sourceEl)
   with {
     // the meters show the detected direction, also when steering manually
     sourceAz = atan2(iy, ix) * rad2deg
