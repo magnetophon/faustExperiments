@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.9";
+declare version "0.10";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -44,7 +44,8 @@ with {
   // nch inputs -> azimuth and elevation in radians
   direction =
     si.bus(nch) <: intensity(0), intensity(1), intensity(2)
-    : source : oneEuro3 : steer;
+                                               <: (source : oneEuro3(manual) : steer), (oneEuro3(1) : inputDirection)
+                                                                                       : meters;
 
   // what gets filtered: the intensity vector, or the manual direction
   source(ix, iy, iz) =
@@ -61,12 +62,8 @@ with {
     ba.selectn(4, steering, sourceAz, sourceAz, sourceAz + ma.PI, nullAz),
     ba.selectn(4, steering, sourceEl, sourceEl, 0 - sourceEl, nullEl)
   with {
-    // the meters show the filtered direction: in manual mode that follows the
-    // knobs, in the other modes it is the detected direction
-    sourceAz = atan2(iy, ix) * rad2deg
-      : hbargraph("[4]source azimuth [unit:deg]", -180, 180) : *(deg2rad);
-    sourceEl = atan2(iz, sqrt(ix*ix + iy*iy)) * rad2deg
-      : hbargraph("[5]source elevation [unit:deg]", -90, 90) : *(deg2rad);
+    sourceAz = azimuth(ix, iy);
+    sourceEl = elevation(ix, iy, iz);
 
     // s: source, d: manual direction, p: part of d perpendicular to s
     // see comment above manualAz slider
@@ -89,6 +86,31 @@ with {
     lz = cos(nullAngle)*sz + sin(nullAngle)*pz/plen;
     nullAz = atan2(ly, lx);
     nullEl = atan2(lz, sqrt(lx*lx + ly*ly));
+  };
+
+  // ---- meters -------------------------------------------------------------
+  // input: the detected direction of arrival, in every steering mode
+  // virtual mic: the look direction, so the axis of the pattern
+  azimuth(x, y) = atan2(y, x);
+  elevation(x, y, z) = atan2(z, sqrt(x*x + y*y));
+
+  inputDirection(x, y, z) =
+    (azimuth(x, y) * rad2deg
+     : hbargraph("v:[8]input/[0]azimuth [unit:deg]", -180, 180)),
+    (elevation(x, y, z) * rad2deg
+     : hbargraph("v:[8]input/[1]elevation [unit:deg]", -90, 90));
+
+  // az and el in radians pass through; attach keeps the meters alive
+  meters(az, el, inAz, inEl) =
+    attach(attach(az, inAz),
+           az * rad2deg : wrap
+           : hbargraph("v:[9]virtual mic/[0]azimuth [unit:deg]", -180, 180)),
+    attach(attach(el, inEl),
+           el * rad2deg
+           : hbargraph("v:[9]virtual mic/[1]elevation [unit:deg]", -90, 90))
+  with {
+    // "steer away" adds 180 degrees: bring it back into -180..180
+    wrap(a) = a - 360 * floor((a + 180) / 360);
   };
 
   // ---- largest null -------------------------------------------------------
@@ -133,9 +155,9 @@ with {
       select2(better, best, t),
       select2(t == 181, vlo, v),
       ba.if(t == 182, ba.if(crossing, best - reach, best),
-        ba.if((t > 182) & same, x, lo)),
+            ba.if((t > 182) & same, x, lo)),
       ba.if(t == 182, ba.if(crossing, best + reach, best),
-        ba.if((t > 182) & (same == 0), x, hi))
+            ba.if((t > 182) & (same == 0), x, hi))
     with {
       better = (t == 0) | ((t < 181) & (cost < bestCost));
       // the angle to probe: both ends of the bracket, then its middle
@@ -153,7 +175,7 @@ with {
     // the angles are already filtered; this only hides the jumps when
     // switching the steering mode
     si.bus(nch), par(i, nch, gain(i) : declick)
-    : ro.interleave(nch, 2) : par(i, nch, *) :> _
+                 : ro.interleave(nch, 2) : par(i, nch, *) :> _
   with {
     declick = si.smooth(ba.tau2pole(0.002));
 
@@ -245,6 +267,7 @@ with {
   //   averaged input and of the output, so beta does not depend on the level
   // - with freq and beta both at 0 the output is held exactly
   // - in manual mode it filters the manual direction, with a fixed cutoff
+  //   (a second instance keeps filtering the input, for its meters)
 
   // knob 0..1 -> 0..10 Hz, with most of the travel at the slow end
   hz(k) = 10*k*k*k;
@@ -260,7 +283,7 @@ with {
 
   length3(x, y, z) = sqrt(x*x + y*y + z*z);
 
-  oneEuro3(x, y, z) = loop ~ si.bus(3)
+  oneEuro3(isManual, x, y, z) = loop ~ si.bus(3)
   with {
     ax = lowpass(dCutoff, x);
     ay = lowpass(dCutoff, y);
@@ -273,7 +296,7 @@ with {
       speed = length3(ax/alen - hx/hlen, ay/alen - hy/hlen, az/alen - hz/hlen);
       w = 2*ma.PI * (freq + beta*speed);
       // manual: the same coefficient as si.smoo
-      c = select2(manual, w/(w + ma.SR), 44.1/ma.SR);
+      c = select2(isManual, w/(w + ma.SR), 44.1/ma.SR);
       track(h, v) = h + c * (v - h);
     };
   };
