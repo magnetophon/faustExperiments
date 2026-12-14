@@ -33,7 +33,11 @@ with {
   manual = steering == 0;
 
   // manual: the look direction
-  // null source: the preferred look direction, see below
+  // null source: the preferred look direction
+  // The source is in the null when the look direction is nullAngle away from
+  // it. That is a whole cone of directions: take the one closest to the
+  // manual azimuth and elevation.
+  // With cardioids (null at 180 degrees) they have no effect.
   manualAz = hslider("[1]azimuth [unit:deg] [style:knob]", 0, -180, 180, 0.1) * deg2rad;
   manualEl = hslider("[2]elevation [unit:deg] [style:knob]", 0, -90, 90, 0.1) * deg2rad;
 
@@ -64,10 +68,8 @@ with {
     sourceEl = atan2(iz, sqrt(ix*ix + iy*iy)) * rad2deg
       : hbargraph("[5]source elevation [unit:deg]", -90, 90) : *(deg2rad);
 
-    // The source is in the null when the look direction is nullAngle away from
-    // it. That is a whole cone of directions: take the one closest to the
-    // manual azimuth and elevation.
     // s: source, d: manual direction, p: part of d perpendicular to s
+    // see comment above manualAz slider
     sx = cos(sourceEl) * cos(sourceAz);
     sy = cos(sourceEl) * sin(sourceAz);
     sz = sin(sourceEl);
