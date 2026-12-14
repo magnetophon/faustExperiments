@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.8";
+declare version "0.9";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -30,6 +30,7 @@ with {
   // ---- steering -----------------------------------------------------------
   steering = nentry("[0]steering [style:radio{'manual':0;'automatic':1;'steer away':2;'null source':3}]",
                     0, 0, 3, 1);
+  manual = steering == 0;
 
   // manual: the look direction
   // null source: the preferred look direction, see below
@@ -39,13 +40,25 @@ with {
   // nch inputs -> azimuth and elevation in radians
   direction =
     si.bus(nch) <: intensity(0), intensity(1), intensity(2)
-    : oneEuro3 : steer;
+    : source : oneEuro3 : steer;
+
+  // what gets filtered: the intensity vector, or the manual direction
+  source(ix, iy, iz) =
+    select2(manual, ix, level * cos(manualEl) * cos(manualAz)),
+    select2(manual, iy, level * cos(manualEl) * sin(manualAz)),
+    select2(manual, iz, level * sin(manualEl))
+  with {
+    // Give the manual vector the size of the intensity, so the filter state
+    // has the right scale after switching modes.
+    level = length3(ix, iy, iz) : lowpass(dCutoff) : max(1e-9);
+  };
 
   steer(ix, iy, iz) =
-    ba.selectn(4, steering, manualAz, sourceAz, sourceAz + ma.PI, nullAz),
-    ba.selectn(4, steering, manualEl, sourceEl, 0 - sourceEl, nullEl)
+    ba.selectn(4, steering, sourceAz, sourceAz, sourceAz + ma.PI, nullAz),
+    ba.selectn(4, steering, sourceEl, sourceEl, 0 - sourceEl, nullEl)
   with {
-    // the meters show the detected direction, in all modes
+    // the meters show the filtered direction: in manual mode that follows the
+    // knobs, in the other modes it is the detected direction
     sourceAz = atan2(iy, ix) * rad2deg
       : hbargraph("[4]source azimuth [unit:deg]", -180, 180) : *(deg2rad);
     sourceEl = atan2(iz, sqrt(ix*ix + iy*iy)) * rad2deg
@@ -135,10 +148,13 @@ with {
   // ---- virtual microphone -------------------------------------------------
   // inputs: azimuth, elevation, nch ambisonic channels
   mic(az, el) =
-    // smooth the gains, not the angles, so the +/-180 degree wrap doesn't sweep
-    si.bus(nch), par(i, nch, gain(i) : si.smoo)
+    // the angles are already filtered; this only hides the jumps when
+    // switching the steering mode
+    si.bus(nch), par(i, nch, gain(i) : declick)
     : ro.interleave(nch, 2) : par(i, nch, *) :> _
   with {
+    declick = si.smooth(ba.tau2pole(0.002));
+
     // look direction: SN3D spherical harmonics, ACN index i = n*(n+1) + m
     gain(i) = outWeight(n) * norm * alp(n-am, am) * trig
     with {
@@ -189,8 +205,9 @@ with {
   // complement: everything the mic leaves out, omni minus mic. The response
   // becomes 1 minus the pattern, so it has a null on the look axis.
   complement = hslider("[3b]complement [style:knob]", 0, 0, 1, 0.001);
-  outWeight(n) = it.interpolate_linear(complement, weight(n), (n == 0) - weight(n));
-
+  // smoothed to avoid zipper noise from the pattern and complement sliders
+  outWeight(n) =
+    it.interpolate_linear(complement, weight(n), (n == 0) - weight(n)) : si.smoo;
   fact(0) = 1.0;
   fact(n) = n * fact(n-1);
 
@@ -225,6 +242,7 @@ with {
   // - "speed" is the distance (0..2) between the directions of the slowly
   //   averaged input and of the output, so beta does not depend on the level
   // - with freq and beta both at 0 the output is held exactly
+  // - in manual mode it filters the manual direction, with a fixed cutoff
 
   // knob 0..1 -> 0..10 Hz, with most of the travel at the slow end
   hz(k) = 10*k*k*k;
@@ -252,7 +270,9 @@ with {
       hlen = length3(hx, hy, hz) : max(1e-12);
       speed = length3(ax/alen - hx/hlen, ay/alen - hy/hlen, az/alen - hz/hlen);
       w = 2*ma.PI * (freq + beta*speed);
-      track(h, v) = h + w/(w + ma.SR) * (v - h);
+      // manual: the same coefficient as si.smoo
+      c = select2(manual, w/(w + ma.SR), 44.1/ma.SR);
+      track(h, v) = h + c * (v - h);
     };
   };
 
