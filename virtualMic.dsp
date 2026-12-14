@@ -28,7 +28,7 @@ with {
   rad2deg = 180/ma.PI;
 
   // ---- steering -----------------------------------------------------------
-  steering = nentry("[0]steering [style:radio{'manual':0;'automatic':1;'steer away':2;'null source':3}]",
+  steering = nentry("[0]steering [style:radio{'manual':0;'steer at':1;'steer away':2;'null source':3}]",
                     0, 0, 3, 1);
   manual = steering == 0;
 
