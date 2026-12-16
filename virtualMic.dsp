@@ -6,6 +6,7 @@ declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // TODO:
+// add level gate on autodir
 // add crossfade loudness/direction
 
 // multitrack version: track within angle range:
@@ -23,8 +24,6 @@ order = 3;
 ambisonicOut = 1;
 
 
-// cutoff of the speed estimate of the One Euro filter, in Hz
-dCutoff = 1;
 
 process = virtualMic(order);
 
@@ -355,6 +354,8 @@ with {
   hz(k) = 10*k*k*k;
   freq = hslider("[6]freq [style:knob]", 0.376, 0, 1, 0.001) : hz;
   beta = hslider("[7]beta [style:knob]", 0.5, 0, 1, 0.001) : hz;
+  // cutoff of the speed estimate of the One Euro filter, in Hz
+  dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 0.376, 0.1, 1000, 0.001);
 
   // one-pole lowpass with a time-varying cutoff in Hz; 0 Hz holds
   lowpass(fc, x) = loop ~ _
