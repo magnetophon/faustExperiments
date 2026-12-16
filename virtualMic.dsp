@@ -1,12 +1,27 @@
 declare name "virtualMic";
-declare version "0.10";
+declare version "0.11";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
+// TODO:
+// add crossfade loudness/direction
+
+// multitrack version: track within angle range:
+// waveshaper on error: small errors as usual, big errors go to 0 as they represent a different source
+// auto-ignore: put a null in the direction of the other source.
+//
+// add autorotate checkbox for ambi version
+
 // ambisonic order, 1 or higher
 order = 3;
+
+// 0: mono output, the virtual mic
+// 1: ambisonic output (same order and format as the input), with every
+//    direction weighted by the pattern of the virtual mic
+ambisonicOut = 1;
+
 
 // cutoff of the speed estimate of the One Euro filter, in Hz
 dCutoff = 1;
@@ -16,6 +31,7 @@ process = virtualMic(order);
 
 // Virtual microphone of order N.
 // Input: AmbiX (ACN channel order, SN3D normalisation), (N+1)^2 channels.
+// Output: mono, or AmbiX of the same order (see ambisonicOut).
 // Steering is either manual, or follows the estimated direction of arrival:
 // aiming the mic at the source or away from it, or putting a null of the
 // pattern on it.
@@ -171,35 +187,100 @@ with {
 
   // ---- virtual microphone -------------------------------------------------
   // inputs: azimuth, elevation, nch ambisonic channels
-  mic(az, el) =
+  mic(az, el) = output(ambisonicOut)
+  with {
+    // mono: the dot product of the input with the gains
+    output(0) =
+      si.bus(nch), par(i, nch, g(i))
+                   : ro.interleave(nch, 2) : par(i, nch, *) :> _;
+
+    // ambisonic: decode to virtual speakers, give each speaker the gain of
+    // the mic pattern in its direction, and encode again
+    output(1) =
+      (si.bus(nch) <: par(q, nrSpeakers, decode(q))),
+      (par(i, nch, g(i)) <: par(q, nrSpeakers, window(q)))
+      : ro.interleave(nrSpeakers, 2) : par(q, nrSpeakers, *)
+                                       <: par(i, nch, encode(i));
+
     // the angles are already filtered; this only hides the jumps when
     // switching the steering mode
-    si.bus(nch), par(i, nch, gain(i) : declick)
-                 : ro.interleave(nch, 2) : par(i, nch, *) :> _
-  with {
-    declick = si.smooth(ba.tau2pole(0.002));
+    g(i) = gain(i) : si.smooth(ba.tau2pole(0.002));
 
-    // look direction: SN3D spherical harmonics, ACN index i = n*(n+1) + m
-    gain(i) = outWeight(n) * norm * alp(n-am, am) * trig
-    with {
-      n = degree(i);
-      m = index(i);
-      am = abs(m);
-      norm = sqrt((2 - (m == 0)) * fact(n-am) / fact(n+am));
-      trig = select2(m < 0, cos(am*az), sin(am*az));
-    };
+    // Weighting the sound field with the pattern:
+    //   out(u) = w(u) * in(u),   w(u) = sum(c, g(c) * Y_c(u))
+    // where u is a direction and Y_c are the SN3D spherical harmonics. By
+    // the addition theorem, the g(c) of the mono mic are exactly the
+    // coefficients of w. The product has order 2N; it is cut off at N.
+    // So W is exactly the mono mic, and the higher degrees are approximate.
 
-    // associated Legendre function P_(k+m)^m (sin(el)),
-    // without the Condon-Shortley phase
-    alp(0, m) = dfact(m) * pow(cos(el), m);
-    alp(1, m) = (2*m+1) * sin(el) * alp(0, m);
-    alp(k, m) =
-      ((2*(k+m)-1) * sin(el) * alp(k-1, m) - (k+2*m-1) * alp(k-2, m)) / k;
+    // nch ambisonic channels -> the signal of speaker q
+    decode(q) = par(j, nch, *((2*degree(j)+1) * speaker(j, q))) :> _;
+    // nch mic gains -> the gain of speaker q
+    window(q) = par(c, nch, *(speaker(c, q))) :> *(speakerArea(q));
+    // nrSpeakers signals -> ambisonic channel i
+    encode(i) = par(q, nrSpeakers, *(speaker(i, q))) :> _;
 
-    // (2m-1)!!
-    dfact(0) = 1.0;
-    dfact(m) = (2*m-1) * dfact(m-1);
+    // look direction: the spherical harmonics in that direction
+    gain(i) = outWeight(degree(i)) * sh(i, sin(el), cos(el), az);
   };
+
+  // SN3D spherical harmonic, ACN index i = n*(n+1) + m
+  // s and c are the sine and cosine of the elevation
+  sh(i, s, c, az) = norm(i) * alp(n-am, am, s, c) * trig(m, az)
+  with {
+    n = degree(i);
+    m = index(i);
+    am = abs(m);
+  };
+
+  norm(i) = sqrt((2 - (m == 0)) * fact(n-am) / fact(n+am))
+  with {
+    n = degree(i);
+    m = index(i);
+    am = abs(m);
+  };
+
+  trig(m, az) = select2(m < 0, cos(abs(m)*az), sin(abs(m)*az));
+
+  // associated Legendre function P_(k+m)^m (s), with c = sqrt(1-s^2),
+  // without the Condon-Shortley phase
+  alp(0, m, s, c) = dfact(m) * pow(c, m);
+  alp(1, m, s, c) = (2*m+1) * s * alp(0, m, s, c);
+  alp(k, m, s, c) =
+    ((2*(k+m)-1) * s * alp(k-1, m, s, c) - (k+2*m-1) * alp(k-2, m, s, c)) / k;
+
+  // (2m-1)!!
+  dfact(0) = 1.0;
+  dfact(m) = (2*m-1) * dfact(m-1);
+
+  // ---- virtual speakers for the ambisonic output --------------------------
+  // Gauss-Legendre points in z = sin(elevation), equally spaced azimuths.
+  // This integrates exactly up to degree 3N, which is what is needed here.
+  nrRings = int((3*N+2)/2);
+  nrPerRing = 3*N+1;
+  nrSpeakers = nrRings*nrPerRing;
+
+  // The lambdas make z a wire, so that Faust does not evaluate the whole
+  // expression of the root again at every use, which compiles very slowly.
+
+  // spherical harmonic i in the direction of speaker q
+  speaker(i, q) = ringZ(int(q/nrPerRing)) : \(z).(sh(i, z, sqrt(1 - z*z), az))
+  with {
+    az = 2*ma.PI*(q % nrPerRing)/nrPerRing;
+  };
+
+  // the part of the sphere that speaker q stands for; they add up to 1
+  speakerArea(q) = ringZ(int(q/nrPerRing)) : \(z).(area(z))
+  with {
+    area(z) = 1 / (nrPerRing * (1 - z*z) * slope * slope)
+    with {
+    slope = nrRings * (legendre(nrRings-1, z) - z*legendre(nrRings, z))
+            / (1 - z*z);
+  };
+  };
+
+  // the roots of P_nrRings
+  ringZ(r) = cos(ma.PI * (r+0.75) / (nrRings+0.5)) : seq(k, 4, newton(nrRings));
 
   // ---- pattern: one weight per ambisonic degree n -------------------------
   // The on-axis response is sum(a_n * P_n(cos(angle))), and the weights of
@@ -248,10 +329,11 @@ with {
   legendre(n, x) = ((2*n-1) * x * legendre(n-1, x) - (n-1) * legendre(n-2, x)) / n;
 
   // rE = largest root of P_(N+1), found with Newton's method at compile time
-  rE = cos(0.75*ma.PI / (N+1.5)) : seq(i, 4, newton);
-  newton(x) = x - p * (x*x - 1) / ((N+1) * (x*p - legendre(N, x)))
+  rE = cos(0.75*ma.PI / (N+1.5)) : seq(i, 4, newton(N+1));
+  // one Newton step towards a root of P_L
+  newton(L, x) = x - p * (x*x - 1) / (L * (x*p - legendre(L-1, x)))
   with {
-    p = legendre(N+1, x);
+    p = legendre(L, x);
   };
 
   // ---- direction of arrival -----------------------------------------------
