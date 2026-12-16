@@ -62,15 +62,25 @@ with {
 
   // nch inputs -> azimuth and elevation in radians
   direction =
-    si.bus(nch) <: intensity(0), intensity(1), intensity(2)
-                                               <: (source : oneEuro3(manual) : steer), (oneEuro3(1) : inputDirection)
-                                                                                       : meters;
+    si.bus(nch) <: intensity(0), intensity(1), intensity(2), loudEnough
+                                                             <: steerPath, meterPath
+                                                                           : meters;
+
+  steerPath(ix, iy, iz, enabled) =
+    source(ix, iy, iz) : oneEuro3(manual, enabled) : steer;
+
+  meterPath(ix, iy, iz, enabled) =
+    (ix, iy, iz) : oneEuro3(1, enabled) : inputDirection;
+
+  loudEnough =
+    ba.selector(0, nch) : an.amp_follower(0.05) : >(ba.db2linear(thres));
 
   // what gets filtered: the intensity vector, or the manual direction
   source(ix, iy, iz) =
     select2(manual, ix, level * cos(manualEl) * cos(manualAz)),
     select2(manual, iy, level * cos(manualEl) * sin(manualAz)),
     select2(manual, iz, level * sin(manualEl))
+    
   with {
     // Give the manual vector the size of the intensity, so the filter state
     // has the right scale after switching modes.
@@ -211,7 +221,7 @@ with {
       // a short compile error, if the library was made for another order
       ambisonic(1) =
         par(j, nch, *(2*degree(j)+1)), par(i, nch, g(i))
-        <: par(i, nch, gaunt.gauntRow(i));
+                                       <: par(i, nch, gaunt.gauntRow(i));
     };
 
     // the angles are already filtered; this only hides the jumps when
@@ -326,7 +336,7 @@ with {
   beta = hslider("[7]beta [style:knob]", 0.5, 0, 1, 0.001) : hz;
   // cutoff of the speed estimate of the One Euro filter, in Hz
   dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 10, 0.1, 100, 0.001);
-
+  thres = hslider("[9]threshold [unit:dB] [style:knob]", -40, -90, 0, 0.1);
   // one-pole lowpass with a time-varying cutoff in Hz; 0 Hz holds
   lowpass(fc, x) = loop ~ _
   with {
@@ -336,7 +346,7 @@ with {
 
   length3(x, y, z) = sqrt(x*x + y*y + z*z);
 
-  oneEuro3(isManual, x, y, z) = loop ~ si.bus(3)
+  oneEuro3(isManual, enabled, x, y, z) = loop ~ si.bus(3)
   with {
     ax = lowpass(dCutoff, x);
     ay = lowpass(dCutoff, y);
@@ -347,7 +357,7 @@ with {
     with {
       hlen = length3(hx, hy, hz) : max(1e-12);
       speed = length3(ax/alen - hx/hlen, ay/alen - hy/hlen, az/alen - hz/hlen);
-      w = 2*ma.PI * (freq + beta*speed);
+      w = 2*ma.PI * enabled * (freq + beta*speed);
       // manual: the same coefficient as si.smoo
       c = select2(isManual, w/(w + ma.SR), 44.1/ma.SR);
       track(h, v) = h + c * (v - h);
