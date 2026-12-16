@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.11";
+declare version "0.12";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -20,9 +20,13 @@ order = 3;
 
 // 0: mono output, the virtual mic
 // 1: ambisonic output (same order and format as the input), with every
-//    direction weighted by the pattern of the virtual mic
+//    direction weighted by the pattern of the virtual mic.
+//    Needs virtualMicGaunt.lib for the same order, make it with
+//    virtualMicGaunt.sh
 ambisonicOut = 1;
 
+// only loaded when ambisonicOut = 1
+gaunt = library("virtualMicGaunt.lib");
 
 
 process = virtualMic(order);
@@ -193,31 +197,26 @@ with {
       si.bus(nch), par(i, nch, g(i))
                    : ro.interleave(nch, 2) : par(i, nch, *) :> _;
 
-    // ambisonic: decode to virtual speakers, give each speaker the gain of
-    // the mic pattern in its direction, and encode again
-    output(1) =
-      (si.bus(nch) <: par(q, nrSpeakers, decode(q))),
-      (par(i, nch, g(i)) <: par(q, nrSpeakers, window(q)))
-      : ro.interleave(nrSpeakers, 2) : par(q, nrSpeakers, *)
-                                       <: par(i, nch, encode(i));
+    // Ambisonic output: the sound field times the pattern, projected back
+    // onto the degrees 0..N. In the spherical harmonic domain that is
+    //   y_i = sum(j, sum(c, (2*n_j+1) * G(i,j,c) * g_c * x_j))
+    // with G(i,j,c) the Gaunt coefficients of virtualMicGaunt.lib. Only the
+    // non-zero ones are in there. This is the same as decoding to enough
+    // virtual speakers, weighting them and encoding again, but cheaper.
+    // The product of the pattern (order N) and the sound field (order N) has
+    // order 2N, which is cut off at N. So W is exactly the mono mic, and the
+    // higher degrees are approximate.
+    output(1) = ambisonic(gaunt.gauntOrder == N)
+    with {
+      // a short compile error, if the library was made for another order
+      ambisonic(1) =
+        par(j, nch, *(2*degree(j)+1)), par(i, nch, g(i))
+        <: par(i, nch, gaunt.gauntRow(i));
+    };
 
     // the angles are already filtered; this only hides the jumps when
     // switching the steering mode
     g(i) = gain(i) : si.smooth(ba.tau2pole(0.002));
-
-    // Weighting the sound field with the pattern:
-    //   out(u) = w(u) * in(u),   w(u) = sum(c, g(c) * Y_c(u))
-    // where u is a direction and Y_c are the SN3D spherical harmonics. By
-    // the addition theorem, the g(c) of the mono mic are exactly the
-    // coefficients of w. The product has order 2N; it is cut off at N.
-    // So W is exactly the mono mic, and the higher degrees are approximate.
-
-    // nch ambisonic channels -> the signal of speaker q
-    decode(q) = par(j, nch, *((2*degree(j)+1) * speaker(j, q))) :> _;
-    // nch mic gains -> the gain of speaker q
-    window(q) = par(c, nch, *(speaker(c, q))) :> *(speakerArea(q));
-    // nrSpeakers signals -> ambisonic channel i
-    encode(i) = par(q, nrSpeakers, *(speaker(i, q))) :> _;
 
     // look direction: the spherical harmonics in that direction
     gain(i) = outWeight(degree(i)) * sh(i, sin(el), cos(el), az);
@@ -251,35 +250,6 @@ with {
   // (2m-1)!!
   dfact(0) = 1.0;
   dfact(m) = (2*m-1) * dfact(m-1);
-
-  // ---- virtual speakers for the ambisonic output --------------------------
-  // Gauss-Legendre points in z = sin(elevation), equally spaced azimuths.
-  // This integrates exactly up to degree 3N, which is what is needed here.
-  nrRings = int((3*N+2)/2);
-  nrPerRing = 3*N+1;
-  nrSpeakers = nrRings*nrPerRing;
-
-  // The lambdas make z a wire, so that Faust does not evaluate the whole
-  // expression of the root again at every use, which compiles very slowly.
-
-  // spherical harmonic i in the direction of speaker q
-  speaker(i, q) = ringZ(int(q/nrPerRing)) : \(z).(sh(i, z, sqrt(1 - z*z), az))
-  with {
-    az = 2*ma.PI*(q % nrPerRing)/nrPerRing;
-  };
-
-  // the part of the sphere that speaker q stands for; they add up to 1
-  speakerArea(q) = ringZ(int(q/nrPerRing)) : \(z).(area(z))
-  with {
-    area(z) = 1 / (nrPerRing * (1 - z*z) * slope * slope)
-    with {
-    slope = nrRings * (legendre(nrRings-1, z) - z*legendre(nrRings, z))
-            / (1 - z*z);
-  };
-  };
-
-  // the roots of P_nrRings
-  ringZ(r) = cos(ma.PI * (r+0.75) / (nrRings+0.5)) : seq(k, 4, newton(nrRings));
 
   // ---- pattern: one weight per ambisonic degree n -------------------------
   // The on-axis response is sum(a_n * P_n(cos(angle))), and the weights of
@@ -352,10 +322,10 @@ with {
 
   // knob 0..1 -> 0..10 Hz, with most of the travel at the slow end
   hz(k) = 10*k*k*k;
-  freq = hslider("[6]freq [style:knob]", 0.376, 0, 1, 0.001) : hz;
+  freq = hslider("[6]freq [style:knob]", 0, 0, 1, 0.001) : hz;
   beta = hslider("[7]beta [style:knob]", 0.5, 0, 1, 0.001) : hz;
   // cutoff of the speed estimate of the One Euro filter, in Hz
-  dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 0.376, 0.1, 1000, 0.001);
+  dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 10, 0.1, 100, 0.001);
 
   // one-pole lowpass with a time-varying cutoff in Hz; 0 Hz holds
   lowpass(fc, x) = loop ~ _
