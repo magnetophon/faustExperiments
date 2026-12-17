@@ -62,18 +62,30 @@ with {
 
   // nch inputs -> azimuth and elevation in radians
   direction =
-    si.bus(nch) <: intensity(0), intensity(1), intensity(2), loudEnough
-                                                             <: steerPath, meterPath
-                                                                           : meters;
+    si.bus(nch) <: intensity(0), intensity(1), intensity(2),
+    ba.selector(0, nch)
+    <: steerPath, meterPath
+                  : meters;
 
-  steerPath(ix, iy, iz, enabled) =
-    source(ix, iy, iz) : oneEuro3(manual, enabled) : steer;
+  steerPath(ix, iy, iz, w) =
+    source(ix, iy, iz) : oneEuro3(manual, conf) : steer
+  with {
+    d = directness(ix, iy, iz, w)
+        : hbargraph("v:[8]input/[2]directness", 0, 1);
+    conf = d>dirThres;
+  };
 
-  meterPath(ix, iy, iz, enabled) =
-    (ix, iy, iz) : oneEuro3(1, enabled) : inputDirection;
+  meterPath(ix, iy, iz, w) =
+    (ix, iy, iz) : oneEuro3(1, 1) : inputDirection;
 
-  loudEnough =
-    ba.selector(0, nch) : an.amp_follower(0.05) : >(ba.db2linear(thres));
+  directness(ix, iy, iz, w) =
+    (ix, iy, iz, w*w) : (lp, lp, lp, lp) : ratio
+  with {
+    lp = lowpass(dCutoff);
+    ratio(x, y, z, energy) =
+      length3(x, y, z) / (N*(N+1)/2 * max(1e-12, energy))
+      : min(1);
+  };
 
   // what gets filtered: the intensity vector, or the manual direction
   source(ix, iy, iz) =
@@ -333,10 +345,11 @@ with {
   // knob 0..1 -> 0..10 Hz, with most of the travel at the slow end
   hz(k) = 10*k*k*k;
   freq = hslider("[6]freq [style:knob]", 0, 0, 1, 0.001) : hz;
-  beta = hslider("[7]beta [style:knob]", 0.5, 0, 1, 0.001) : hz;
+  beta = hslider("[7]beta [style:knob]", 1, 0, 1, 0.001) : hz;
   // cutoff of the speed estimate of the One Euro filter, in Hz
-  dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 10, 0.1, 100, 0.001);
-  thres = hslider("[9]threshold [unit:dB] [style:knob]", -40, -90, 0, 0.1);
+  dCutoff = hslider("[8]dCutoff [scale:log] [style:knob]", 3, 1, 100, 0.001);
+  dirThres = hslider("[9]dir threshold [scale:log] [style:knob]", 0.02, 0.00049, 1, 0.001);
+
   // one-pole lowpass with a time-varying cutoff in Hz; 0 Hz holds
   lowpass(fc, x) = loop ~ _
   with {
@@ -346,7 +359,7 @@ with {
 
   length3(x, y, z) = sqrt(x*x + y*y + z*z);
 
-  oneEuro3(isManual, enabled, x, y, z) = loop ~ si.bus(3)
+  oneEuro3(isManual, gate, x, y, z) = loop ~ si.bus(3)
   with {
     ax = lowpass(dCutoff, x);
     ay = lowpass(dCutoff, y);
@@ -357,7 +370,8 @@ with {
     with {
       hlen = length3(hx, hy, hz) : max(1e-12);
       speed = length3(ax/alen - hx/hlen, ay/alen - hy/hlen, az/alen - hz/hlen);
-      w = 2*ma.PI * enabled * (freq + beta*speed);
+      w = 2*ma.PI * gate * (freq + beta*speed);
+
       // manual: the same coefficient as si.smoo
       c = select2(isManual, w/(w + ma.SR), 44.1/ma.SR);
       track(h, v) = h + c * (v - h);
