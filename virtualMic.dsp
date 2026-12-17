@@ -1,5 +1,5 @@
 declare name "virtualMic";
-declare version "0.12";
+declare version "0.13";
 declare author "Bart Brouns";
 declare license "AGPL-3.0-only";
 declare copyright "2026, Bart Brouns";
@@ -12,8 +12,6 @@ import("stdfaust.lib");
 // multitrack version: track within angle range:
 // waveshaper on error: small errors as usual, big errors go to 0 as they represent a different source
 // auto-ignore: put a null in the direction of the other source.
-//
-// add autorotate checkbox for ambi version
 
 // ambisonic order, 1 or higher
 order = 3;
@@ -210,6 +208,73 @@ with {
     };
   };
 
+  // ---- autorotate ---------------------------------------------------------
+  // Rotates the ambisonic output, moving whatever is in the look direction:
+  //  1: to the front
+  // -1: to the back
+  //  0: no rotation
+  // Values in between go that fraction of the way.
+  autorotate = hslider("[3c]autorotate [style:knob]", 0, -1, 1, 0.001) : si.smoo;
+
+  // az and el are the look direction. First turn it towards the front or the
+  // back, whichever is asked for, then level it.
+  rotate(az, el) =
+    yaw(abs(autorotate) * select2(autorotate < 0, wrap(0 - az), wrap(ma.PI - az)))
+    : tilt(0 - autorotate * el)
+  with {
+    // into -pi..pi: the shortest way round, which matters when scaling it
+    wrap(x) = x - 2*ma.PI * floor((x + ma.PI) / (2*ma.PI));
+  };
+
+  // rotate around the vertical axis: mixes the channels with index m and -m
+  yaw(a) = si.bus(nch) <: par(i, nch, row(i))
+  with {
+    row(i) =
+      (ba.selector(i, nch) : *(smooth(cos(m*a)))),
+      (ba.selector(i - 2*m, nch) : *(smooth(sin(m*a)))) : -
+    with {
+      m = index(i);
+    };
+    // smoothing the coefficients, not the angle, so wrapping is harmless
+    smooth = si.smooth(ba.tau2pole(0.002));
+  };
+
+  // tilt the front upwards by e: a rotation around the left-right axis,
+  // done as a yaw in a coordinate system with the y and z axes swapped
+  tilt(e) = swapYZ : yaw(0 - e) : swapYZ;
+
+  // the fixed rotation (x, y, z) -> (-x, z, y), which is its own inverse
+  swapYZ = si.bus(nch) <: par(i, nch, row(i))
+  with {
+    // only channels of the same degree n mix
+    row(i) =
+      si.bus(nch) <: par(k, 2*n+1, ba.selector(n*n+k, nch) : *(swapGain(i, n*n+k)))
+      :> _
+    with {
+      n = degree(i);
+    };
+  };
+
+  // Wigner small-d matrix at 90 degrees, converted to real spherical harmonics
+  swapGain(i, j) = nonZero * sign * norm0(p) * norm0(q) * wigner
+  with {
+    n = degree(i);
+    a = index(i);
+    b = index(j);
+    p = abs(a);
+    q = abs(b);
+    nonZero = (((n-p) % 2) == (b < 0)) & (((n-q) % 2) == (a < 0));
+    sign = 1 - 2 * (int((p + q + (b >= 0)) / 2) % 2);
+    norm0(k) = select2(k == 0, 1, sqrt(0.5));
+    wigner =
+      sum(s, n+1,
+          valid(s) * (1 - 2*((p-q+s+2*n) % 2))
+          / (f(n+q-s) * f(s) * f(n-p-s) * f(p-q+s)))
+      * sqrt(f(n+p) * f(n-p) * f(n+q) * f(n-q)) * 2 / (1 << n);
+    valid(s) = (s <= n+q) & (s <= n-p) & (s >= q-p);
+    f(k) = fact(max(0, k));
+  };
+
   // ---- virtual microphone -------------------------------------------------
   // inputs: azimuth, elevation, nch ambisonic channels
   mic(az, el) = output(ambisonicOut)
@@ -228,7 +293,7 @@ with {
     // The product of the pattern (order N) and the sound field (order N) has
     // order 2N, which is cut off at N. So W is exactly the mono mic, and the
     // higher degrees are approximate.
-    output(1) = ambisonic(gaunt.gauntOrder == N)
+    output(1) = ambisonic(gaunt.gauntOrder == N) : rotate(az, el)
     with {
       // a short compile error, if the library was made for another order
       ambisonic(1) =
