@@ -6,7 +6,6 @@ declare copyright "2026, Bart Brouns";
 import("stdfaust.lib");
 
 // TODO:
-// add level gate on autodir
 // add crossfade loudness/direction
 
 // multitrack version: track within angle range:
@@ -216,12 +215,39 @@ with {
   // Values in between go that fraction of the way.
   autorotate = hslider("[5]autorotate [style:knob]", 0, -1, 1, 0.001) : si.smoo;
 
-  // az and el are the look direction. First turn it towards the front or the
-  // back, whichever is asked for, then level it.
-  rotate(az, el) =
-    yaw(abs(autorotate) * select2(autorotate < 0, wrap(0 - az), wrap(ma.PI - az)))
-    : tilt(0 - autorotate * el)
+  // az and el are the look direction.
+  // autorotate > 0: turn it towards the front, then level it.
+  // autorotate < 0: the shortest way to the back, so the centre goes
+  //                 overhead and the sides go round the side.
+  // Only one of the two does anything at a time, the other is the identity.
+  rotate(az, el) = toFront : toBack
   with {
+    front = max(autorotate, 0);
+    back = max(0 - autorotate, 0);
+
+    toFront =
+      yaw(front * wrap(0 - az))
+      : tilt(0 - front * el);
+
+    // A rotation about an axis in the y-z plane, by the angle phi.
+    // Axis = look direction x back = (0, -dz, dy). The bias on dz decides
+    // which way to go when the look direction is exactly in front.
+    toBack =
+      yaw(0 - ma.PI/2) : tilt(0 - gamma) : yaw(phi) : tilt(gamma) : yaw(ma.PI/2)
+    with {
+      dx = cos(el) * cos(az);
+      dy = cos(el) * sin(az);
+      dz = sin(el);
+      bias = 0.001;
+      // angle of the rotation axis from the y axis, towards z
+      psi = atan2(dy, 0 - (dz + bias));
+      // the rotation that turns the z axis onto the rotation axis
+      gamma = psi - ma.PI/2;
+      // angle between the look direction and the back
+      theta = acos(max(-1, min(1, 0 - dx)));
+      phi = back * theta;
+    };
+
     // into -pi..pi: the shortest way round, which matters when scaling it
     wrap(x) = x - 2*ma.PI * floor((x + ma.PI) / (2*ma.PI));
   };
