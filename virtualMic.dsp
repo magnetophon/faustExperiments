@@ -214,7 +214,7 @@ with {
   // -1: to the back
   //  0: no rotation
   // Values in between go that fraction of the way.
-  autorotate = hslider("[3c]autorotate [style:knob]", 0, -1, 1, 0.001) : si.smoo;
+  autorotate = hslider("[5]autorotate [style:knob]", 0, -1, 1, 0.001) : si.smoo;
 
   // az and el are the look direction. First turn it towards the front or the
   // back, whichever is asked for, then level it.
@@ -351,24 +351,39 @@ with {
 
   // position in the list of patterns:
   // 0..N = omni and cardioids, N+1 = max-rE, N+2 = hypercardioid, N+3 = figure-8
-  weight(n) = weightAt(pattern, n);
+  posOf(p) = 2*N*min(p, 0.5) + 4*max(0, p - 0.5);
 
-  weightAt(p, n) =
+  weight(n) = weightPos(posOf(pattern), n);
+
+  weightPos(pos, n) =
     sum(k, N+1, cardioid(k, n) * hat(k))
     + maxre(n) * hat(N+1)
     + hyper(n) * hat(N+2)
     + (n == 1) * hat(N+3)
   with {
-    pos = 2*N*min(p, 0.5) + 4*max(0, p - 0.5);
     hat(j) = max(0, 1 - abs(pos - j));
   };
 
+  // weightAt is still used by the null search
+  weightAt(p, n) = weightPos(posOf(p), n);
+
   // complement: everything the mic leaves out, omni minus mic. The response
-  // becomes 1 minus the pattern, so it has a null on the look axis.
-  complement = hslider("[3b]complement [style:knob]", 0, 0, 1, 0.001);
+  // has a null on the look axis.
+  // The omni part of the pattern has an empty complement, so it is left out
+  // and the rest is renormalised. Without that, the complement would fade
+  // to silence when the pattern goes to omni. Now it ends up as a cardioid
+  // facing backwards. The clamp avoids 0/0 at exactly omni.
+  complement = hslider("[4]complement [style:knob]", 0, 0, 1, 0.001);
+
+  compWeight(n) = ((n == 0) - weightPos(pc, n)) / min(pc, 1)
+  with {
+    pc = max(posOf(pattern), 0.001);
+  };
+
   // smoothed to avoid zipper noise from the pattern and complement sliders
   outWeight(n) =
-    it.interpolate_linear(complement, weight(n), (n == 0) - weight(n)) : si.smoo;
+    it.interpolate_linear(complement, weight(n), compWeight(n)) : si.smoo;
+
   fact(0) = 1.0;
   fact(n) = n * fact(n-1);
 
